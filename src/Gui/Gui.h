@@ -4,7 +4,7 @@
 //   * 只依赖 OpenCV 的 core / imgproc，**不 include Core、Geometry 或任何业务模块**；
 //   * 只接收"标题 + 若干 label/value 对 + 按钮可用状态"这类纯展示数据，不认识
 //     ParkingLot / Slot / Quad 等业务类型；
-//   * 只做两件事：把工具栏画到画布上、把鼠标坐标翻译成动作。
+//   * 负责生成预览、绘制工具栏并把鼠标坐标翻译成动作。
 //     动作的实际执行在 Application 里。
 //
 // 布局约定：调用方把图片贴在画布的 [kTopBar, rows-kBottomBar) 区间内，
@@ -34,7 +34,7 @@ inline const cv::Scalar buttonDisabled{40, 40, 40};
 inline const cv::Scalar border{110, 110, 110};
 }  // namespace style
 
-enum class Action { None, Prev, Next, Rerun, Quit };
+enum class Action { None, Prev, Next, Import, Rerun, Quit };
 
 struct GuiState {
     std::string title;      // 顶部主行（左）
@@ -48,6 +48,7 @@ struct GuiState {
     int pages = 0;
     bool canPrev = false;
     bool canNext = false;
+    bool canImport = true;
     bool canRerun = false;
 
     cv::Point hover{-1, -1};   // 鼠标位置，用于按钮高亮
@@ -57,7 +58,9 @@ class Gui {
 public:
     static constexpr int kTopBar = 48;
     static constexpr int kBottomBar = 66;
+    static constexpr int kMinCanvasWidth = 860;
 
+    static cv::Mat makePreview(const cv::Mat& image);
     // 把顶部信息条与底部按钮条画到画布上
     void draw(cv::Mat& canvas, const GuiState& state) const;
 

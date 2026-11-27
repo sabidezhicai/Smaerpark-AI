@@ -46,9 +46,10 @@ private:
     void refreshAnalysis(bool force);
     void loadGroup(const std::filesystem::path& dir, const GroupCache& cache, bool force);
     void printAnalysis() const;
+    void importImage();
     void rerun();
     void composeFrame();            // 合成当前画面（图片 + 四边形 + 工具栏）
-    void drawSlotOverlay(const Slot& slot);   // 把车位四边形画到 frame_ 上
+    void drawSlotOverlay(const Slot& slot, const cv::Rect& imageArea);
     GuiState buildGuiState() const; // 把领域数据翻译成展示数据
     void handleAction(Action action);
     void handleKey(int key);
@@ -65,6 +66,7 @@ private:
     std::vector<Page> pages_;
     size_t current_ = 0;
     cv::Mat frame_;
+    std::string importError_;
     Gui gui_;
     Detector detector_;
     OccupancyJudge judge_;

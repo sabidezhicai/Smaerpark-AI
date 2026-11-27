@@ -2,9 +2,11 @@
 
 #include "Color/CarColorClassifier.h"
 #include "Geometry/QuadDetector.h"
+#include "Gui/ImagePicker.h"
 #include "Ocr/PlateReader.h"
 #include "Ocr/SlotIdReader.h"
 #include "Storage/GroupCache.h"
+#include "Storage/ImageLibrary.h"
 
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -25,11 +27,6 @@ namespace fs = std::filesystem;
 
 namespace psd {
 namespace {
-
-bool isImage(const fs::path& p) {
-    const std::string ext = p.extension().string();
-    return ext == ".jpeg" || ext == ".jpg" || ext == ".png";
-}
 
 bool expectedSlotId(const std::string& id) {
     return id.size() == 2 && (id[0] == 'A' || id[0] == 'B') && id[1] >= '1' && id[1] <= '5';
@@ -138,8 +135,8 @@ fs::path Application::findAsset(const fs::path& relative) {
     std::vector<fs::path> starts;
     starts.push_back(fs::current_path(ec));
 #ifdef _WIN32
-    char exePath[MAX_PATH] = {0};
-    if (GetModuleFileNameA(nullptr, exePath, MAX_PATH) > 0) {
+    wchar_t exePath[MAX_PATH] = {0};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
         starts.push_back(fs::path(exePath).parent_path());
     }
 #endif
@@ -188,18 +185,12 @@ void Application::refreshAnalysis(bool force) {
     }
     std::printf("图片目录: %s\n", imageRoot.u8string().c_str());
 
-    std::vector<fs::path> dirs;
-    for (auto it = fs::directory_iterator(imageRoot, ec); it != fs::directory_iterator();
-         it.increment(ec)) {
-        if (it->is_directory(ec)) dirs.push_back(it->path());
-        if (ec) break;
-    }
+    const auto dirs = listImageGroups(imageRoot, ec);
     if (ec) {
         std::printf("无法读取图片目录: %s\n", imageRoot.u8string().c_str());
         return;
     }
 
-    std::sort(dirs.begin(), dirs.end());
     const GroupCache cache(imageRoot.parent_path(), modelPath);
     for (const auto& dir : dirs) loadGroup(dir, cache, force);
     cache.removeDeletedGroups(dirs);
@@ -210,18 +201,11 @@ void Application::loadGroup(const fs::path& dir, const GroupCache& cache, bool f
     const auto group = dir.filename();
     const auto groupName = group.u8string();
     std::error_code ec;
-    std::vector<fs::path> files;
-    for (auto it = fs::directory_iterator(dir, ec); it != fs::directory_iterator();
-         it.increment(ec)) {
-        if (it->is_regular_file(ec) && isImage(it->path())) files.push_back(it->path());
-        if (ec) break;
-    }
+    const auto files = listGroupImages(dir, ec);
     if (ec) {
         std::printf("无法读取分组: %s\n", groupName.c_str());
         return;
     }
-    std::sort(files.begin(), files.end());
-
     const auto stamps = cache.available() ? cache.fingerprint(files) : std::nullopt;
     auto cached = !force && stamps ? cache.load(group, *stamps) : std::nullopt;
     std::printf("  %s %s\n", cached ? "缓存命中" : "重新分析", groupName.c_str());
@@ -239,7 +223,7 @@ void Application::loadGroup(const fs::path& dir, const GroupCache& cache, bool f
         slot.group = groupName;
         slot.sourceFile = file.generic_u8string();
 
-        const cv::Mat image = cv::imread(file.string());
+        const cv::Mat image = readParkingImage(file);
         if (image.empty()) {
             cacheable = false;
             std::printf("读图失败: %s\n", slot.sourceFile.c_str());
@@ -286,7 +270,7 @@ void Application::loadGroup(const fs::path& dir, const GroupCache& cache, bool f
             slot.car->plateMissing = !plate.has_value();
         }
 
-        pages_.push_back({image, lot_.slots.size() + results.size()});
+        pages_.push_back({Gui::makePreview(image), lot_.slots.size() + results.size()});
         results.push_back(std::move(slot));
     }
     if (cacheable && !cache.save(group, *stamps, results)) {
@@ -296,7 +280,40 @@ void Application::loadGroup(const fs::path& dir, const GroupCache& cache, bool f
                       std::make_move_iterator(results.end()));
 }
 
+void Application::importImage() {
+    const auto source = chooseParkingImage();
+    if (source.empty()) return;
+
+    auto imageRoot = findAsset("Image");
+    if (imageRoot.empty()) {
+        const auto projectFile = findAsset("CMakePresets.json");
+        if (projectFile.empty()) {
+            importError_ = "Import failed: cannot locate the project image folder.";
+            return;
+        }
+        imageRoot = projectFile.parent_path() / "Image";
+    }
+
+    std::error_code error;
+    const auto imported = importParkingImage(source, imageRoot, error);
+    if (imported.empty()) {
+        importError_ = error == std::errc::invalid_argument
+            ? "Import failed: select a readable JPG or PNG."
+            : "Import failed: cannot save the photo.";
+        return;
+    }
+
+    importError_.clear();
+    refreshAnalysis(false);
+    const auto importedPath = imported.generic_u8string();
+    const auto page = std::find_if(pages_.begin(), pages_.end(), [&](const Page& entry) {
+        return lot_.slots[entry.slot].sourceFile == importedPath;
+    });
+    if (page != pages_.end()) current_ = static_cast<size_t>(page - pages_.begin());
+}
+
 void Application::rerun() {
+    importError_.clear();
     rerunning_ = true;
     composeFrame();
     cv::imshow(kWindowTitle, frame_);
@@ -323,8 +340,9 @@ GuiState Application::buildGuiState() const {
     state.page = static_cast<int>(current_);
     state.canPrev = !rerunning_ && state.pages > 1;
     state.canNext = !rerunning_ && state.pages > 1;
+    state.canImport = !rerunning_;
     state.canRerun = !rerunning_;
-    state.hint = "click buttons | keys: N/P/R/Q";
+    state.hint = "keys: I/N/P/R/Q";
     state.hover = hover_;
 
     const auto stats = lot_.stats();
@@ -341,6 +359,7 @@ GuiState Application::buildGuiState() const {
 
     if (pages_.empty()) {
         state.title = "no images under Image/";
+        state.subtitle = importError_;
         return state;
     }
 
@@ -370,12 +389,13 @@ GuiState Application::buildGuiState() const {
         state.subtitle = "quad: " + std::string(slot.quadDetected ? "ok" : "FAILED") +
                          "   detector: not loaded";
     }
+    if (!importError_.empty()) state.subtitle = importError_;
     return state;
 }
 
 void Application::composeFrame() {
     if (pages_.empty()) {
-        frame_ = cv::Mat(360, 860, CV_8UC3, style::background);
+        frame_ = cv::Mat(360, Gui::kMinCanvasWidth, CV_8UC3, style::background);
         state_ = buildGuiState();
         gui_.draw(frame_, state_);
         return;
@@ -387,21 +407,20 @@ void Application::composeFrame() {
     // 画布 = 图片 + 顶部/底部工具栏，工具栏不压住图片内容
     const int w = page.image.cols;
     const int h = page.image.rows;
-    frame_ = cv::Mat(h + Gui::kTopBar + Gui::kBottomBar, w, CV_8UC3, style::background);
-    page.image.copyTo(frame_(cv::Rect(0, Gui::kTopBar, w, h)));
-
-    drawSlotOverlay(slot);
+    const int frameWidth = std::max(w, Gui::kMinCanvasWidth);
+    frame_ = cv::Mat(h + Gui::kTopBar + Gui::kBottomBar, frameWidth, CV_8UC3, style::background);
+    const cv::Rect imageArea((frameWidth - w) / 2, Gui::kTopBar, w, h);
+    page.image.copyTo(frame_(imageArea));
+    drawSlotOverlay(slot, imageArea);
 
     state_ = buildGuiState();
     gui_.draw(frame_, state_);
 }
 
 // 把车位四边形画到 frame_ 上：占用＝红、空置＝绿、未判定＝灰（失败另附文字）
-void Application::drawSlotOverlay(const Slot& slot) {
-    const int offsetY = Gui::kTopBar;
-
+void Application::drawSlotOverlay(const Slot& slot, const cv::Rect& imageArea) {
     if (!slot.quadDetected) {
-        cv::putText(frame_, "SLOT GEOMETRY FAILED", cv::Point(24, offsetY + 44),
+        cv::putText(frame_, "SLOT GEOMETRY FAILED", cv::Point(24, imageArea.y + 44),
                     cv::FONT_HERSHEY_SIMPLEX, 1.0, style::alert, 2, cv::LINE_AA);
         return;
     }
@@ -410,10 +429,11 @@ void Application::drawSlotOverlay(const Slot& slot) {
                              : slot.state == SlotState::Empty  ? style::accent
                                                                : style::dim;
 
-    const auto pts = slot.quad.toPixels(frame_.cols, frame_.rows - offsetY - Gui::kBottomBar);
+    const auto pts = slot.quad.toPixels(imageArea.width, imageArea.height);
+    const cv::Point offset = imageArea.tl();
     for (size_t i = 0; i < pts.size(); ++i) {
-        const cv::Point a(pts[i].x, pts[i].y + offsetY);
-        const cv::Point b(pts[(i + 1) % pts.size()].x, pts[(i + 1) % pts.size()].y + offsetY);
+        const cv::Point a = pts[i] + offset;
+        const cv::Point b = pts[(i + 1) % pts.size()] + offset;
         cv::line(frame_, a, b, color, 3);
         cv::circle(frame_, a, 6, style::alert, -1);
     }
@@ -422,10 +442,15 @@ void Application::drawSlotOverlay(const Slot& slot) {
 void Application::handleAction(Action action) {
     switch (action) {
         case Action::Prev:
+            importError_.clear();
             if (!pages_.empty()) current_ = (current_ + pages_.size() - 1) % pages_.size();
             break;
         case Action::Next:
+            importError_.clear();
             if (!pages_.empty()) current_ = (current_ + 1) % pages_.size();
+            break;
+        case Action::Import:
+            importImage();
             break;
         case Action::Rerun:
             rerun();
@@ -448,6 +473,8 @@ void Application::handleKey(int key) {
         case ' ': handleAction(Action::Next); break;
         case 'p':
         case 'P': handleAction(Action::Prev); break;
+        case 'i':
+        case 'I': handleAction(Action::Import); break;
         case 'r':
         case 'R': handleAction(Action::Rerun); break;
         default: break;

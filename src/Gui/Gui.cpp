@@ -2,6 +2,9 @@
 
 #include <opencv2/imgproc.hpp>
 
+#include <windows.h>
+
+#include <algorithm>
 #include <array>
 
 namespace psd {
@@ -12,7 +15,7 @@ constexpr int kButtonHeight = 40;
 constexpr int kButtonGap = 10;
 constexpr int kButtonLeft = 18;
 constexpr int kButtonTopGap = 13;
-constexpr int kButtonCount = 4;
+constexpr int kButtonCount = 5;
 
 void text(cv::Mat& canvas, const std::string& s, cv::Point at, double scale,
           const cv::Scalar& color) {
@@ -35,8 +38,28 @@ void centered(cv::Mat& canvas, const cv::Rect& r, const std::string& s,
 }  // namespace
 
 const char* Gui::buttonLabel(int index) {
-    static const std::array<const char*, kButtonCount> labels{"PREV", "NEXT", "RERUN", "QUIT"};
+    static const std::array<const char*, kButtonCount> labels{"PREV", "NEXT", "IMPORT", "RERUN",
+                                                             "QUIT"};
     return labels[index];
+}
+
+cv::Mat Gui::makePreview(const cv::Mat& image) {
+    int maxWidth = 1280;
+    int maxHeight = 853;
+    RECT workArea{};
+    if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0)) {
+        maxWidth = std::min(maxWidth, static_cast<int>(workArea.right - workArea.left) - 32);
+        maxHeight = std::min(maxHeight, static_cast<int>(workArea.bottom - workArea.top) -
+                                        kTopBar - kBottomBar - 48);
+    }
+    const double scale = std::min(static_cast<double>(maxWidth) / image.cols,
+                                  static_cast<double>(maxHeight) / image.rows);
+    if (scale >= 1.0) return image;
+    cv::Mat preview;
+    cv::resize(image, preview,
+               {std::max(1, cvRound(image.cols * scale)), std::max(1, cvRound(image.rows * scale))},
+               0, 0, cv::INTER_AREA);
+    return preview;
 }
 
 cv::Rect Gui::buttonRect(const cv::Mat& canvas, int index) {
@@ -60,8 +83,8 @@ void Gui::draw(cv::Mat& canvas, const GuiState& state) const {
     cv::rectangle(canvas, cv::Rect(0, canvas.rows - kBottomBar, canvas.cols, kBottomBar), style::bar,
                   cv::FILLED);
 
-    const std::array<bool, kButtonCount> enabled{state.canPrev, state.canNext, state.canRerun,
-                                                 true};
+    const std::array<bool, kButtonCount> enabled{
+        state.canPrev, state.canNext, state.canImport, state.canRerun, true};
 
     for (int i = 0; i < kButtonCount; ++i) {
         const cv::Rect r = buttonRect(canvas, i);
@@ -99,16 +122,17 @@ void Gui::draw(cv::Mat& canvas, const GuiState& state) const {
 }
 
 Action Gui::hitTest(const cv::Mat& canvas, cv::Point pt, const GuiState& state) const {
-    const std::array<bool, kButtonCount> enabled{state.canPrev, state.canNext, state.canRerun,
-                                                 true};
+    const std::array<bool, kButtonCount> enabled{
+        state.canPrev, state.canNext, state.canImport, state.canRerun, true};
 
     for (int i = 0; i < kButtonCount; ++i) {
         if (!enabled[i] || !buttonRect(canvas, i).contains(pt)) continue;
         switch (i) {
             case 0: return Action::Prev;
             case 1: return Action::Next;
-            case 2: return Action::Rerun;
-            case 3: return Action::Quit;
+            case 2: return Action::Import;
+            case 3: return Action::Rerun;
+            case 4: return Action::Quit;
             default: return Action::None;
         }
     }
