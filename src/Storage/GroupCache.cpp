@@ -14,7 +14,7 @@ namespace psd {
 namespace {
 
 // 分析方式或缓存字段变更时增加版本号。
-constexpr int kVersion = 3;
+constexpr int kVersion = 4;
 
 std::optional<GroupCache::FileStamp> stamp(const fs::path& file, const fs::path& relative) {
     std::error_code ec;
@@ -120,7 +120,10 @@ std::optional<std::vector<Slot>> GroupCache::load(const fs::path& group,
         }
         if (slot.state == SlotState::Occupied) {
             Car car;
-            if (!readCar(input, car) || !readColor(input, car)) return std::nullopt;
+            if (!readCar(input, car) || !readColor(input, car) ||
+                !(input >> car.plateMissing >> std::quoted(car.plate))) {
+                return std::nullopt;
+            }
             slot.car = car;
         }
         slots.push_back(std::move(slot));
@@ -154,6 +157,7 @@ bool GroupCache::save(const fs::path& group, const std::vector<FileStamp>& files
         if (slot.car) {
             writeCar(output, *slot.car);
             writeColor(output, *slot.car);
+            output << slot.car->plateMissing << ' ' << std::quoted(slot.car->plate) << '\n';
         }
     }
     output.close();

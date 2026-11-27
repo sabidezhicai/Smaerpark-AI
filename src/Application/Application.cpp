@@ -2,6 +2,7 @@
 
 #include "Color/CarColorClassifier.h"
 #include "Geometry/QuadDetector.h"
+#include "Ocr/PlateReader.h"
 #include "Ocr/SlotIdReader.h"
 #include "Storage/GroupCache.h"
 
@@ -228,6 +229,7 @@ void Application::loadGroup(const fs::path& dir, const GroupCache& cache, bool f
     QuadDetector geometry;
     const CarColorClassifier colorClassifier;
     const SlotIdReader slotIdReader;
+    const PlateReader plateReader;
     std::vector<Slot> results;
     results.reserve(files.size());
     bool cacheable = stamps.has_value() && !cached;
@@ -279,6 +281,9 @@ void Application::loadGroup(const fs::path& dir, const GroupCache& cache, bool f
             const auto result = colorClassifier.classify(image, slot.car->box);
             slot.car->color = result.color;
             slot.car->colorBgr = result.colorBgr;
+            const auto plate = plateReader.read(image, slot.car->box);
+            slot.car->plate = plate.value_or("");
+            slot.car->plateMissing = !plate.has_value();
         }
 
         pages_.push_back({image, lot_.slots.size() + results.size()});

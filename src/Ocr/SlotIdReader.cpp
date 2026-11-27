@@ -1,114 +1,16 @@
 #include "Ocr/SlotIdReader.h"
+#include "Ocr/GlyphMatcher.h"
 
 #include <opencv2/geometry/2d.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <string_view>
-#include <utility>
 
 namespace psd {
 namespace {
 
 constexpr int kSide = 320;
-constexpr int kGlyphWidth = 24;
-constexpr int kGlyphHeight = 36;
-constexpr std::string_view kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-
-cv::Mat normalizeGlyph(const cv::Mat& mask) {
-    cv::Mat normalized;
-    cv::resize(mask, normalized, {kGlyphWidth, kGlyphHeight}, 0, 0, cv::INTER_AREA);
-    cv::threshold(normalized, normalized, 127, 255, cv::THRESH_BINARY);
-    return normalized;
-}
-
-int holesIn(const cv::Mat& mask) {
-    std::vector<std::vector<cv::Point>> contours;
-    std::vector<cv::Vec4i> hierarchy;
-    cv::findContours(mask, contours, hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_SIMPLE);
-    int holes = 0;
-    for (size_t i = 0; i < contours.size(); ++i) {
-        if (hierarchy[i][3] >= 0 && cv::contourArea(contours[i]) >= 16) ++holes;
-    }
-    return holes;
-}
-
-struct GlyphTemplate {
-    cv::Mat mask;
-    int ink;
-    int holes;
-};
-
-GlyphTemplate makeTemplate(const cv::Mat& canvas) {
-    auto mask = normalizeGlyph(canvas(cv::boundingRect(canvas)));
-    const int ink = cv::countNonZero(mask);
-    const int holes = holesIn(mask);
-    return {std::move(mask), ink, holes};
-}
-
-const auto& templates() {
-    // Generate font variants once with the fonts already available in OpenCV.
-    static const auto result = [] {
-        std::array<std::vector<GlyphTemplate>, kAlphabet.size()> glyphs;
-        for (size_t i = 0; i < kAlphabet.size(); ++i) {
-            const std::string text(1, kAlphabet[i]);
-            for (const int font : {cv::FONT_HERSHEY_SIMPLEX, cv::FONT_HERSHEY_DUPLEX,
-                                   cv::FONT_HERSHEY_TRIPLEX}) {
-                for (const int thickness : {3, 6}) {
-                    cv::Mat canvas = cv::Mat::zeros(120, 120, CV_8UC1);
-                    cv::putText(canvas, text, {12, 92}, font, 3.0, cv::Scalar(255), thickness);
-                    glyphs[i].push_back(makeTemplate(canvas));
-                }
-            }
-            if (kAlphabet[i] == '1') {
-                cv::Mat canvas = cv::Mat::zeros(120, 120, CV_8UC1);
-                // Painted digits also use a '1' with a diagonal flag and no foot.
-                const std::vector<cv::Point> shape{
-                    {28, 40}, {50, 22}, {65, 22}, {65, 98}, {50, 98}, {50, 43}, {28, 54}
-                };
-                cv::fillPoly(canvas, std::vector<std::vector<cv::Point>>{shape}, cv::Scalar(255));
-                glyphs[i].push_back(makeTemplate(canvas));
-            }
-        }
-        return glyphs;
-    }();
-    return result;
-}
-
-struct Match {
-    char value = '\0';
-    double score = 0.0;
-};
-
-Match matchGlyph(const cv::Mat& mask, bool letter) {
-    const auto glyph = normalizeGlyph(mask);
-    const int ink = cv::countNonZero(glyph);
-    const int holes = holesIn(glyph);
-    const auto& glyphs = templates();
-    const size_t first = letter ? 0 : 26;
-    const size_t end = letter ? 26 : kAlphabet.size();
-    Match best;
-    double second = 0.0;
-    cv::Mat overlap;
-    for (size_t i = first; i < end; ++i) {
-        double score = 0.0;
-        for (const auto& candidate : glyphs[i]) {
-            cv::bitwise_and(glyph, candidate.mask, overlap);
-            const double similarity = 2.0 * cv::countNonZero(overlap) / (ink + candidate.ink);
-            score = std::max(score, similarity - 0.08 * std::abs(holes - candidate.holes));
-        }
-        if (score > best.score) {
-            second = best.score;
-            best = {kAlphabet[i], score};
-        } else {
-            second = std::max(second, score);
-        }
-    }
-    return best.score >= 0.61 && best.score - second >= 0.018 ? best : Match{};
-}
-
 cv::Mat numberMask(const cv::Mat& image, const Quad& quad) {
     const cv::Point2f points[] = {quad.tl, quad.tr, quad.br, quad.bl};
     cv::Point2f source[4];
@@ -133,8 +35,8 @@ cv::Mat numberMask(const cv::Mat& image, const Quad& quad) {
 
 struct Component {
     cv::Rect box;
-    Match letter;
-    Match digit;
+    ocr::GlyphMatch letter;
+    ocr::GlyphMatch digit;
 };
 
 bool canPair(const cv::Rect& left, const cv::Rect& right, int cropWidth) {
@@ -167,7 +69,8 @@ std::optional<std::string> SlotIdReader::read(const cv::Mat& image, const Quad& 
         }
         cv::Mat glyph;
         cv::compare(labels(box), i, glyph, cv::CMP_EQ);
-        components.push_back({box, matchGlyph(glyph, true), matchGlyph(glyph, false)});
+        components.push_back({box, ocr::matchGlyph(glyph, ocr::GlyphKind::Letter),
+                              ocr::matchGlyph(glyph, ocr::GlyphKind::Digit)});
     }
 
     double bestScore = 0.0;

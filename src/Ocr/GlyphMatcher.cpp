@@ -1,0 +1,150 @@
+#include "Ocr/GlyphMatcher.h"
+
+#include <opencv2/geometry/2d.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace psd::ocr {
+namespace {
+
+constexpr int kGlyphWidth = 24;
+constexpr int kGlyphHeight = 36;
+constexpr std::string_view kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+
+cv::Mat normalizeGlyph(const cv::Mat& mask) {
+    cv::Mat normalized;
+    cv::resize(mask, normalized, {kGlyphWidth, kGlyphHeight}, 0, 0, cv::INTER_AREA);
+    cv::threshold(normalized, normalized, 127, 255, cv::THRESH_BINARY);
+    return normalized;
+}
+
+struct Holes {
+    int count = 0;
+    double centerY = 0.0;
+};
+
+Holes holesIn(const cv::Mat& mask) {
+    std::vector<std::vector<cv::Point>> contours;
+    std::vector<cv::Vec4i> hierarchy;
+    cv::findContours(mask, contours, hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_SIMPLE);
+    Holes holes;
+    for (size_t i = 0; i < contours.size(); ++i) {
+        if (hierarchy[i][3] >= 0 && cv::contourArea(contours[i]) >= 16) {
+            const auto box = cv::boundingRect(contours[i]);
+            holes.centerY = (box.y + box.height * 0.5) / mask.rows;
+            ++holes.count;
+        }
+    }
+    return holes;
+}
+
+struct GlyphTemplate {
+    cv::Mat mask;
+    int ink;
+    Holes holes;
+};
+
+GlyphTemplate makeTemplate(const cv::Mat& canvas) {
+    auto mask = normalizeGlyph(canvas(cv::boundingRect(canvas)));
+    const int ink = cv::countNonZero(mask);
+    const auto holes = holesIn(mask);
+    return {std::move(mask), ink, holes};
+}
+
+cv::Mat roundedSix() {
+    // A rounded sans-serif digit complements the more angular Hershey variants.
+    cv::Mat canvas = cv::Mat::zeros(108, 66, CV_8UC1);
+    const std::vector<cv::Point> outline{
+        {31, 6}, {44, 7}, {56, 15}, {63, 29}, {51, 34}, {44, 23}, {32, 20},
+        {21, 26}, {16, 42}, {16, 52}, {25, 44}, {41, 44}, {54, 50}, {62, 63},
+        {64, 77}, {59, 90}, {48, 99}, {35, 103}, {20, 101}, {10, 93}, {4, 80},
+        {2, 62}, {3, 44}, {8, 27}, {17, 14}
+    };
+    cv::fillPoly(canvas, std::vector<std::vector<cv::Point>>{outline}, cv::Scalar(255));
+    cv::ellipse(canvas, {33, 73}, {15, 17}, 0, 0, 360, cv::Scalar(0), cv::FILLED);
+    return canvas;
+}
+
+const auto& templates() {
+    // Generate font variants once with the fonts already available in OpenCV.
+    static const auto result = [] {
+        std::array<std::vector<GlyphTemplate>, kAlphabet.size()> glyphs;
+        for (size_t i = 0; i < kAlphabet.size(); ++i) {
+            const std::string text(1, kAlphabet[i]);
+            for (const int font : {cv::FONT_HERSHEY_SIMPLEX, cv::FONT_HERSHEY_DUPLEX,
+                                   cv::FONT_HERSHEY_TRIPLEX}) {
+                for (const int thickness : {3, 6}) {
+                    cv::Mat canvas = cv::Mat::zeros(120, 120, CV_8UC1);
+                    cv::putText(canvas, text, {12, 92}, font, 3.0, cv::Scalar(255), thickness);
+                    auto glyph = makeTemplate(canvas);
+                    if (kAlphabet[i] != '8' || glyph.holes.count == 2) {
+                        glyphs[i].push_back(std::move(glyph));
+                    }
+                }
+            }
+            if (kAlphabet[i] == '1') {
+                cv::Mat canvas = cv::Mat::zeros(120, 120, CV_8UC1);
+                // Painted digits also use a '1' with a diagonal flag and no foot.
+                const std::vector<cv::Point> shape{
+                    {28, 40}, {50, 22}, {65, 22}, {65, 98}, {50, 98}, {50, 43}, {28, 54}
+                };
+                cv::fillPoly(canvas, std::vector<std::vector<cv::Point>>{shape}, cv::Scalar(255));
+                glyphs[i].push_back(makeTemplate(canvas));
+            }
+            if (kAlphabet[i] == '6' || kAlphabet[i] == '9') {
+                auto canvas = roundedSix();
+                if (kAlphabet[i] == '9') cv::flip(canvas, canvas, -1);
+                glyphs[i].push_back(makeTemplate(canvas));
+            }
+        }
+        return glyphs;
+    }();
+    return result;
+}
+
+}  // namespace
+
+GlyphMatch matchGlyph(const cv::Mat& mask, GlyphKind kind) {
+    const auto glyph = normalizeGlyph(mask);
+    const int ink = cv::countNonZero(glyph);
+    const auto holes = holesIn(glyph);
+    const auto& glyphs = templates();
+    const bool letter = kind == GlyphKind::Letter;
+    const bool narrowDigit = !letter && mask.cols < 0.38 * mask.rows;
+    const size_t first = letter ? 0 : 26;
+    const size_t end = letter ? 26 : kAlphabet.size();
+    GlyphMatch best;
+    double second = 0.0;
+    cv::Mat overlap;
+    for (size_t i = first; i < end; ++i) {
+        double score = 0.0;
+        for (const auto& candidate : glyphs[i]) {
+            cv::bitwise_and(glyph, candidate.mask, overlap);
+            const double similarity = 2.0 * cv::countNonZero(overlap) / (ink + candidate.ink);
+            // The vertical position of a single hole separates shapes like 6 and 9.
+            const double holeOffset = holes.count == 1 && candidate.holes.count == 1
+                ? std::abs(holes.centerY - candidate.holes.centerY) : 0.0;
+            const double penalty = 0.10 * std::abs(holes.count - candidate.holes.count) +
+                                   0.23 * holeOffset;
+            score = std::max(score, similarity - penalty);
+        }
+        if (narrowDigit && kAlphabet[i] != '1') score -= 0.13;
+        if (score > best.score) {
+            second = best.score;
+            best = {kAlphabet[i], score};
+        } else {
+            second = std::max(second, score);
+        }
+    }
+    const double margin = std::max(0.012, 0.07 * (1.0 - best.score));
+    return best.score >= 0.61 && best.score - second >= margin ? best : GlyphMatch{};
+}
+
+}  // namespace psd::ocr
