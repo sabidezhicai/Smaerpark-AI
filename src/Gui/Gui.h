@@ -69,7 +69,6 @@ public:
 
 private:
     static cv::Rect buttonRect(const cv::Mat& canvas, int index);
-    static const char* buttonLabel(int index);
 };
 
 }  // namespace psd

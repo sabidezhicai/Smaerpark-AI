@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <utility>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -46,14 +47,8 @@ bool ParkingWindow::update() {
     cv::imshow(kWindowTitle, frame_);
 
     const int key = cv::waitKey(15);   // 约 60 FPS
-    if (pending_ != Action::None) {
-        const Action action = pending_;
-        pending_ = Action::None;
-        handleAction(action);
-    }
-    if (key >= 0) {
-        handleKey(key);
-    }
+    handleAction(std::exchange(pending_, Action::None));
+    handleKey(key);
 
     if (!running_) return false;
     if (framesLeft_ > 0 && --framesLeft_ == 0) return false;
@@ -251,7 +246,7 @@ void ParkingWindow::handleAction(Action action) {
         case Action::Quit:
             running_ = false;
             break;
-        default:
+        case Action::None:
             break;
     }
 }

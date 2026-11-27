@@ -17,6 +17,19 @@ constexpr int kButtonLeft = 18;
 constexpr int kButtonTopGap = 13;
 constexpr int kButtonCount = 5;
 
+struct Button {
+    const char* label;
+    Action action;
+};
+
+constexpr std::array<Button, kButtonCount> kButtons{{
+    {"PREV", Action::Prev},
+    {"NEXT", Action::Next},
+    {"IMPORT", Action::Import},
+    {"RERUN", Action::Rerun},
+    {"QUIT", Action::Quit},
+}};
+
 void text(cv::Mat& canvas, const std::string& s, cv::Point at, double scale,
           const cv::Scalar& color) {
     cv::putText(canvas, s, at, cv::FONT_HERSHEY_SIMPLEX, scale, color, 1, cv::LINE_AA);
@@ -36,12 +49,6 @@ void centered(cv::Mat& canvas, const cv::Rect& r, const std::string& s,
 }
 
 }  // namespace
-
-const char* Gui::buttonLabel(int index) {
-    static const std::array<const char*, kButtonCount> labels{"PREV", "NEXT", "IMPORT", "RERUN",
-                                                             "QUIT"};
-    return labels[index];
-}
 
 cv::Mat Gui::makePreview(const cv::Mat& image) {
     int maxWidth = 1280;
@@ -93,7 +100,7 @@ void Gui::draw(cv::Mat& canvas, const GuiState& state) const {
                       !enabled[i] ? style::buttonDisabled : (hovered ? style::buttonHover : style::button),
                       cv::FILLED);
         cv::rectangle(canvas, r, style::border, 1);
-        centered(canvas, r, buttonLabel(i), enabled[i] ? style::text : style::dim);
+        centered(canvas, r, kButtons[i].label, enabled[i] ? style::text : style::dim);
     }
 
     // ---- 右下角统计（label/value 对，从右往左排）----
@@ -126,14 +133,8 @@ Action Gui::hitTest(const cv::Mat& canvas, cv::Point pt, const GuiState& state) 
         state.canPrev, state.canNext, state.canImport, state.canRerun, true};
 
     for (int i = 0; i < kButtonCount; ++i) {
-        if (!enabled[i] || !buttonRect(canvas, i).contains(pt)) continue;
-        switch (i) {
-            case 0: return Action::Prev;
-            case 1: return Action::Next;
-            case 2: return Action::Import;
-            case 3: return Action::Rerun;
-            case 4: return Action::Quit;
-            default: return Action::None;
+        if (enabled[i] && buttonRect(canvas, i).contains(pt)) {
+            return kButtons[i].action;
         }
     }
     return Action::None;

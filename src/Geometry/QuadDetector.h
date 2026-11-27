@@ -18,18 +18,9 @@
 
 namespace psd {
 
-// 调试信息：检测过程的关键中间量，便于定位是哪条线取错了
-struct QuadDebug {
-    double threshold = 0;   // 图像中线处的白漆亮度阈值
-    double leftA = 0, leftB = 0;
-    double rightA = 0, rightB = 0;
-    int farY = 0, nearY = 0;    // 远端、近端在图像中线处的行号
-    bool farFromCurb = false;   // 远端是否真的从路缘石检出
-};
-
 class QuadDetector {
 public:
-    std::optional<Quad> detect(const cv::Mat& bgr, QuadDebug* debug = nullptr) const;
+    std::optional<Quad> detect(const cv::Mat& bgr) const;
 };
 
 }  // namespace psd

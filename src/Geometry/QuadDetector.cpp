@@ -44,7 +44,7 @@ float brightnessCutoff(const cv::Mat& region) {
     return 255.f;
 }
 
-cv::Mat paintMask(const cv::Mat& image, const cv::Mat& gray, double& threshold) {
+cv::Mat paintMask(const cv::Mat& image, const cv::Mat& gray) {
     // Estimate pavement and paint brightness in overlapping columns. Interpolation
     // avoids making a shadowed side use the same cutoff as the sunlit side.
     constexpr int bands = 8;
@@ -58,7 +58,6 @@ cv::Mat paintMask(const cv::Mat& image, const cv::Mat& gray, double& threshold) 
     }
     cv::Mat interpolated, cutoffRow;
     cv::resize(cutoffs, interpolated, {gray.cols, 1}, 0, 0, cv::INTER_LINEAR);
-    threshold = interpolated.at<float>(0, gray.cols / 2);
     interpolated.convertTo(cutoffRow, CV_8U);
 
     cv::Mat mask, hsv, saturation, neutral;
@@ -249,8 +248,7 @@ std::vector<SupportedSide> supportedSides(const std::vector<Line>& lines, const 
 
 }  // namespace
 
-std::optional<Quad> QuadDetector::detect(const cv::Mat& bgr, QuadDebug* debug) const {
-    if (debug) *debug = {};
+std::optional<Quad> QuadDetector::detect(const cv::Mat& bgr) const {
     if (bgr.type() != CV_8UC3 || std::min(bgr.cols, bgr.rows) < 64) return std::nullopt;
 
     cv::Mat image;
@@ -267,8 +265,7 @@ std::optional<Quad> QuadDetector::detect(const cv::Mat& bgr, QuadDebug* debug) c
 
     cv::Mat gray;
     cv::cvtColor(image, gray, cv::COLOR_BGR2GRAY);
-    double threshold;
-    const cv::Mat mask = paintMask(image, gray, threshold);
+    const cv::Mat mask = paintMask(image, gray);
     cv::Mat support;
     const int radius = std::max(1, cvRound(height * 0.004f));
     cv::dilate(mask, support, cv::getStructuringElement(cv::MORPH_ELLIPSE,
@@ -281,7 +278,6 @@ std::optional<Quad> QuadDetector::detect(const cv::Mat& bgr, QuadDebug* debug) c
     struct SlotEdges {
         SupportedSide left;
         SupportedSide right;
-        Line curb;
     };
     std::optional<SlotEdges> best;
     float bestScore = 0.f;
@@ -305,7 +301,7 @@ std::optional<Quad> QuadDetector::detect(const cv::Mat& bgr, QuadDebug* debug) c
                                     2.8f * nearOffset - 1.5f * farOffset -
                                     0.32f * nearWidth - 0.35f * asymmetry;
                 if (score > bestScore) {
-                    best = SlotEdges{l, r, curb.line};
+                    best = SlotEdges{l, r};
                     bestScore = score;
                 }
             }
@@ -316,16 +312,6 @@ std::optional<Quad> QuadDetector::detect(const cv::Mat& bgr, QuadDebug* debug) c
     const auto normalize = [width, height](cv::Point2f p) {
         return cv::Point2f(p.x / width, p.y / height);
     };
-    if (debug) {
-        debug->threshold = threshold;
-        debug->leftA = best->left.line.slope;
-        debug->leftB = best->left.line.intercept / scale;
-        debug->rightA = best->right.line.slope;
-        debug->rightB = best->right.line.intercept / scale;
-        debug->nearY = cvRound(paint.near->at(width * 0.5f) / height * bgr.rows);
-        debug->farY = cvRound(best->curb.at(width * 0.5f) / height * bgr.rows);
-        debug->farFromCurb = true;
-    }
     return Quad{normalize(best->left.far), normalize(best->right.far),
                 normalize(best->right.near), normalize(best->left.near)};
 }

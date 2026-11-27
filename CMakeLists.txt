@@ -31,22 +31,4 @@ target_compile_definitions(project_options INTERFACE
     NOMINMAX                     # 防止 <windows.h> 的 min/max 宏冲突（error C2589）
     WIN32_LEAN_AND_MEAN)
 
-# ---------------------------------------------------------------- 运行期 DLL
-# 把 OpenCV 的 DLL 复制到 exe 旁边，这样不用改系统 PATH 也能直接运行。
-# 注：这里把 Release/Debug 两套 DLL 都复制（每个输出目录约 220 MB）。
-# 曾尝试用 $<$<CONFIG:Debug>> 只复制对应配置，但 VS 生成器下
-# COMMAND_EXPAND_LISTS 会把嵌套 genex 展开坏（出现 $<0:...>），
-# 为可靠性保持简单写法；真要瘦身再改成独立的 cmake -P 脚本。
-file(GLOB OPENCV_DLLS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/opencv/build/x64/vc16/bin/*.dll")
-
-function(copy_runtime_dlls target)
-    if(NOT WIN32)
-        return()
-    endif()
-    add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OPENCV_DLLS} $<TARGET_FILE_DIR:${target}>
-        COMMENT "复制 OpenCV DLL 到 ${target} 输出目录")
-endfunction()
-
 add_subdirectory(src)
-add_subdirectory(tools)
