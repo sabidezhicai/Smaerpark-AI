@@ -5,7 +5,7 @@
 //   * 只接收"标题 + 若干 label/value 对 + 按钮可用状态"这类纯展示数据，不认识
 //     ParkingLot / Slot / Quad 等业务类型；
 //   * 负责生成预览、绘制工具栏并把鼠标坐标翻译成动作。
-//     动作的实际执行在 Application 里。
+//     动作由 ParkingWindow 处理。
 //
 // 布局约定：调用方把图片贴在画布的 [kTopBar, rows-kBottomBar) 区间内，
 // 这样工具栏不会压住图片（例如车位近端那条白线）。
@@ -19,7 +19,7 @@
 
 namespace psd {
 
-// 统一配色：Gui 画工具栏、Application 画车位叠加层，都用这一套，
+// 统一配色：Gui 画工具栏、ParkingWindow 画车位叠加层，都用这一套，
 // 避免两处各写一份颜色导致视觉不一致。
 namespace style {
 inline const cv::Scalar bar{28, 28, 28};

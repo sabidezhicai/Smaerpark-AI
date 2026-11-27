@@ -1,5 +1,14 @@
-# 可执行程序：只有 main.cpp，其余全部来自 application 目标。
+add_subdirectory(Core)
+add_subdirectory(Geometry)
+add_subdirectory(Detection)
+add_subdirectory(Occupancy)
+add_subdirectory(Color)
+add_subdirectory(Ocr)
+add_subdirectory(Storage)
+add_subdirectory(Application)
+add_subdirectory(Gui)
+
 add_executable(parking_detect main.cpp)
-target_link_libraries(parking_detect PRIVATE application)
+target_link_libraries(parking_detect PRIVATE application gui)
 
 copy_runtime_dlls(parking_detect)

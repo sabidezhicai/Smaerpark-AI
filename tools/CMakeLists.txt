@@ -3,9 +3,9 @@
 # geometry_probe：批量跑四边形检测，输出叠加图与坐标（复用 geometry 模块）
 
 add_executable(model_probe model_probe.cpp)
-target_link_libraries(model_probe PRIVATE detection)
+target_link_libraries(model_probe PRIVATE detection opencv_imgcodecs opencv_imgproc)
 copy_runtime_dlls(model_probe)
 
 add_executable(geometry_probe geometry_probe.cpp)
-target_link_libraries(geometry_probe PRIVATE geometry)   # 复用 geometry 目标
+target_link_libraries(geometry_probe PRIVATE geometry opencv_imgcodecs opencv_imgproc)
 copy_runtime_dlls(geometry_probe)
