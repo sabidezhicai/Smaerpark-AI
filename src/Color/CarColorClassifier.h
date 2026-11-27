@@ -2,6 +2,8 @@
 
 #include "Core/Types.h"
 
+#include <opencv2/core.hpp>
+
 namespace psd {
 
 class CarColorClassifier {
