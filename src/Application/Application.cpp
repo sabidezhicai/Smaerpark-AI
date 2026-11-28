@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -25,8 +26,40 @@ namespace fs = std::filesystem;
 namespace psd {
 namespace {
 
+constexpr auto kVehicleModel = "models/yolov8n-det-fp32.onnx";
+
 bool expectedSlotId(const std::string& id) {
     return id.size() == 2 && (id[0] == 'A' || id[0] == 'B') && id[1] >= '1' && id[1] <= '5';
+}
+
+std::optional<std::string> readSlotId(const cv::Mat& image) {
+    const auto quad = QuadDetector{}.detect(image);
+    return quad ? SlotIdReader{}.read(image, *quad) : std::nullopt;
+}
+
+Application::ImportResult findMatchingPhoto(const fs::path& imageRoot, const std::string& id,
+                                            const GroupCache& cache) {
+    using Error = Application::ImportError;
+    std::error_code error;
+    const auto groups = listImageGroups(imageRoot, error);
+    if (error) return {{}, Error::SaveFailed};
+
+    fs::path match;
+    for (const auto& group : groups) {
+        const auto photos = listGroupImages(group, error);
+        if (error) return {{}, Error::SaveFailed};
+
+        const auto stamps = cache.available() ? cache.fingerprint(photos) : std::nullopt;
+        const auto cached = stamps ? cache.load(group, *stamps) : std::nullopt;
+        for (std::size_t i = 0; i < photos.size(); ++i) {
+            const bool matches = cached ? (*cached)[i].id == id
+                                        : readSlotId(readParkingImage(photos[i])) == id;
+            if (!matches) continue;
+            if (!match.empty()) return {{}, Error::AmbiguousSlot};
+            match = photos[i];
+        }
+    }
+    return {match};
 }
 
 }  // namespace
@@ -95,7 +128,7 @@ fs::path Application::findAsset(const fs::path& relative) {
 
 fs::path Application::loadModel() {
     detector_ = Detector{};
-    const fs::path modelPath = findAsset("models/yolov8n-det-fp32.onnx");
+    const fs::path modelPath = findAsset(kVehicleModel);
     if (modelPath.empty()) {
         std::printf("找不到 models/yolov8n-det-fp32.onnx，跳过车辆检测\n");
         return {};
@@ -223,7 +256,8 @@ void Application::loadGroup(const fs::path& dir, const GroupCache& cache, bool f
 
 Application::ImportResult Application::importImage(const fs::path& source) const {
     auto imageRoot = findAsset("Image");
-    if (imageRoot.empty()) {
+    const bool libraryExists = !imageRoot.empty();
+    if (!libraryExists) {
         const auto projectFile = findAsset("CMakePresets.json");
         if (projectFile.empty()) {
             return {{}, ImportError::ImageRootMissing};
@@ -231,11 +265,24 @@ Application::ImportResult Application::importImage(const fs::path& source) const
         imageRoot = projectFile.parent_path() / "Image";
     }
 
-    std::error_code error;
-    const auto imported = importParkingImage(source, imageRoot, error);
-    if (!imported.empty()) return {imported, ImportError::None};
-    return {{}, error == std::errc::invalid_argument
-        ? ImportError::InvalidImage : ImportError::SaveFailed};
+    const cv::Mat image = readParkingImage(source);
+    if (image.empty()) return {{}, ImportError::InvalidImage};
+
+    fs::path previous;
+    const auto id = libraryExists ? readSlotId(image) : std::nullopt;
+    if (id) {
+        const GroupCache cache(imageRoot.parent_path(), findAsset(kVehicleModel));
+        const auto match = findMatchingPhoto(imageRoot, *id, cache);
+        if (match.error != ImportError::None) return match;
+        previous = match.file;
+        if (!previous.empty() && !cache.invalidate(previous.parent_path())) {
+            return {{}, ImportError::SaveFailed};
+        }
+    }
+
+    const auto imported = previous.empty() ? appendParkingImage(source, imageRoot)
+                                           : replaceParkingImage(source, previous);
+    return {imported, imported.empty() ? ImportError::SaveFailed : ImportError::None};
 }
 
 }  // namespace psd

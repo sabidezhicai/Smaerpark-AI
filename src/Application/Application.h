@@ -15,7 +15,7 @@ class GroupCache;
 
 class Application final {
 public:
-    enum class ImportError { None, ImageRootMissing, InvalidImage, SaveFailed };
+    enum class ImportError { None, ImageRootMissing, InvalidImage, AmbiguousSlot, SaveFailed };
 
     struct ImportResult {
         std::filesystem::path file;

@@ -169,6 +169,12 @@ bool GroupCache::save(const fs::path& group, const std::vector<FileStamp>& files
     return false;
 }
 
+bool GroupCache::invalidate(const fs::path& group) const {
+    std::error_code error;
+    fs::remove(cacheFile(group), error);
+    return !error;
+}
+
 void GroupCache::removeDeletedGroups(const std::vector<fs::path>& groups) const {
     std::error_code ec;
     for (auto it = fs::directory_iterator(directory_, ec); it != fs::directory_iterator();

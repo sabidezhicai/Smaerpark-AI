@@ -6,6 +6,7 @@
 #include <cctype>
 #include <fstream>
 #include <iterator>
+#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -78,6 +79,7 @@ std::vector<fs::path> listGroupImages(const fs::path& group, std::error_code& er
 }
 
 cv::Mat readParkingImage(const fs::path& file) {
+    if (imageExtension(file).empty()) return {};
     // 用 filesystem::path 打开原图，支持 Windows 的中文文件名及目录。
     std::ifstream input(file, std::ios::binary);
     if (!input) return {};
@@ -91,14 +93,8 @@ cv::Mat readParkingImage(const fs::path& file) {
     }
 }
 
-fs::path importParkingImage(const fs::path& source, const fs::path& imageRoot,
-                            std::error_code& error) {
-    const auto extension = imageExtension(source);
-    if (extension.empty() || readParkingImage(source).empty()) {
-        error = std::make_error_code(std::errc::invalid_argument);
-        return {};
-    }
-
+fs::path appendParkingImage(const fs::path& source, const fs::path& imageRoot) {
+    std::error_code error;
     fs::create_directories(imageRoot, error);
     if (error) return {};
     const auto groups = listImageGroups(imageRoot, error);
@@ -132,13 +128,47 @@ fs::path importParkingImage(const fs::path& source, const fs::path& imageRoot,
         return file.stem() == stem;
     }));
 
-    const auto target = group / (stem + extension);
+    const auto target = group / (stem + imageExtension(source));
     if (fs::copy_file(source, target, fs::copy_options::none, error)) return target;
     if (created) {
         std::error_code ignored;
         fs::remove(group, ignored);
     }
     return {};
+}
+
+fs::path replaceParkingImage(const fs::path& source, const fs::path& previous) {
+    std::error_code error;
+    if (fs::equivalent(source, previous, error)) return previous;
+    if (error) return {};
+
+    auto target = previous;
+    const auto extension = imageExtension(source);
+    if (extension != imageExtension(previous)) {
+        target.replace_extension(extension);
+        if (fs::exists(target, error) || error) return {};
+    }
+
+    auto temporary = target;
+    temporary += "." + std::to_string(std::random_device{}()) + ".tmp";
+    std::error_code ignored;
+    if (!fs::copy_file(source, temporary, fs::copy_options::none, error)) {
+        if (error != std::errc::file_exists) fs::remove(temporary, ignored);
+        return {};
+    }
+    fs::rename(temporary, target, error);
+    if (error) {
+        fs::remove(temporary, ignored);
+        return {};
+    }
+    if (target != previous) {
+        fs::remove(previous, error);
+        if (error) {
+            fs::remove(target, ignored);
+            return {};
+        }
+    }
+    return target;
 }
 
 }  // namespace psd

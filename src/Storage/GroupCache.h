@@ -28,6 +28,7 @@ public:
                                           const std::vector<FileStamp>& files) const;
     bool save(const std::filesystem::path& group, const std::vector<FileStamp>& files,
               const std::vector<Slot>& slots) const;
+    bool invalidate(const std::filesystem::path& group) const;
     void removeDeletedGroups(const std::vector<std::filesystem::path>& groups) const;
 
 private:

@@ -256,6 +256,9 @@ ParkingWindow::AnalysisResult ParkingWindow::runAnalysis(bool force, const std::
             case Application::ImportError::InvalidImage:
                 result.error = QStringLiteral("Could not read the photo. Choose a valid JPG or PNG file.");
                 return result;
+            case Application::ImportError::AmbiguousSlot:
+                result.error = QStringLiteral("Multiple photos match this parking space.");
+                return result;
             case Application::ImportError::SaveFailed:
                 result.error = QStringLiteral("Could not save the photo. Check write access to the project folder.");
                 return result;
