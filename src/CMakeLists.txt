@@ -9,11 +9,17 @@ add_subdirectory(Application)
 add_subdirectory(Gui)
 
 add_executable(SmaerparkAI main.cpp)
-target_link_libraries(SmaerparkAI PRIVATE application gui)
+target_link_libraries(SmaerparkAI PRIVATE gui)
 
 # 将运行所需的 OpenCV DLL 放到可执行文件旁。
 file(GLOB OPENCV_DLLS "${OpenCV_DIR}/../bin/*.dll")
 add_custom_command(TARGET SmaerparkAI POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OPENCV_DLLS} $<TARGET_FILE_DIR:SmaerparkAI>
     COMMENT "复制 OpenCV DLL 到 SmaerparkAI 输出目录"
+    VERBATIM)
+
+add_custom_command(TARGET SmaerparkAI POST_BUILD
+    COMMAND Qt6::windeployqt "$<IF:$<CONFIG:Debug>,--debug,--release>"
+        --no-translations --no-compiler-runtime "$<TARGET_FILE:SmaerparkAI>"
+    COMMENT "将 Qt 运行库和平台插件复制到 SmaerparkAI 输出目录"
     VERBATIM)

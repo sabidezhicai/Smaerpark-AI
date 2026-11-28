@@ -37,7 +37,7 @@ enum class SlotState { Unknown, Occupied, Empty };
 // 车身主色（分类，便于显示与统计；原始颜色另存 BGR 均值以便扩展）
 enum class CarColor { Unknown, White, Black, Gray, Silver, Red, Blue, Green, Yellow, Brown, Other };
 
-// 颜色枚举 -> 英文名（Gui 用 putText，只能画 ASCII）
+// 颜色枚举对应的英文名称。
 inline const char* toString(CarColor c) {
     switch (c) {
         case CarColor::White:  return "white";

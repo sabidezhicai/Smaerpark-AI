@@ -1,53 +1,79 @@
 #pragma once
 
-#include "Gui/Gui.h"
+#include "Core/Types.h"
+#include "Gui/ParkingPhoto.h"
 
-#include <opencv2/core.hpp>
+#include <QFutureWatcher>
+#include <QMainWindow>
+#include <QString>
 
 #include <cstddef>
-#include <string>
+#include <filesystem>
+#include <optional>
 #include <vector>
+
+class QLabel;
+class QPushButton;
+class QStackedWidget;
 
 namespace psd {
 
-class Application;
-struct Slot;
+class ParkingGrid;
 
-// HighGUI 窗口、操作和展示状态。
-class ParkingWindow final {
+class ParkingWindow final : public QMainWindow {
 public:
-    explicit ParkingWindow(Application& application) : application_(application) {}
-
-    void init(int argc, char** argv);
-    bool update();
-    void destroy();
+    ParkingWindow();
+    void start(bool selfTest);
 
 private:
-    void refreshAnalysis(bool force);
-    void importImage();
-    void rerun();
-    void composeFrame();
-    void drawSlotOverlay(const Slot& slot, const cv::Rect& imageArea);
-    GuiState buildGuiState() const;
-    void handleAction(Action action);
-    void handleKey(int key);
-    static void onMouse(int event, int x, int y, int flags, void* userdata);
+    struct AnalysisResult {
+        ParkingLot lot;
+        std::vector<PhotoPreview> photos;
+        std::filesystem::path importedFile;
+        QString error;
+        bool detectorReady = false;
+    };
 
-    static constexpr const char* kWindowTitle = "Smaerpark AI";
+    QWidget* createOverview();
+    QWidget* createDetail();
+    void analyze(bool force, std::filesystem::path source = {});
+    static AnalysisResult runAnalysis(bool force, const std::filesystem::path& source);
+    void analysisFinished();
+    void importPhoto();
+    void showOverview();
+    void showHover(std::optional<std::size_t> index);
+    void showDetail(std::size_t index);
+    void moveDetail(int offset);
 
-    Application& application_;
-    std::vector<cv::Mat> previews_;
-    std::size_t current_ = 0;
-    cv::Mat frame_;
-    std::string importError_;
-    Gui gui_;
-    GuiState state_;
-    cv::Point hover_{-1, -1};
-    Action pending_ = Action::None;
-    bool running_ = false;
-    bool rerunning_ = false;
-    bool selftest_ = false;
-    int framesLeft_ = -1;
+    QFutureWatcher<AnalysisResult> analysis_;
+    AnalysisResult result_;
+    std::size_t detailIndex_ = 0;
+    bool analyzing_ = false;
+    bool selfTest_ = false;
+
+    QStackedWidget* pages_ = nullptr;
+    QWidget* overview_ = nullptr;
+    QWidget* detail_ = nullptr;
+    QPushButton* importButton_ = nullptr;
+    QPushButton* rerunButton_ = nullptr;
+    QLabel* status_ = nullptr;
+    ParkingGrid* grid_ = nullptr;
+    QLabel* total_ = nullptr;
+    QLabel* occupied_ = nullptr;
+    QLabel* empty_ = nullptr;
+    QLabel* unknown_ = nullptr;
+    QLabel* hoverSlot_ = nullptr;
+    QLabel* hoverColor_ = nullptr;
+    QLabel* hoverPlate_ = nullptr;
+    ParkingPhoto* photo_ = nullptr;
+    QLabel* detailTitle_ = nullptr;
+    QLabel* photoSource_ = nullptr;
+    QLabel* detailState_ = nullptr;
+    QLabel* geometry_ = nullptr;
+    QLabel* detections_ = nullptr;
+    QLabel* detailColor_ = nullptr;
+    QLabel* detailPlate_ = nullptr;
+    QLabel* confidence_ = nullptr;
 };
 
 }  // namespace psd

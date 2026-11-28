@@ -1,4 +1,6 @@
-add_library(gui STATIC Gui.cpp ImagePicker.cpp ParkingWindow.cpp)
+add_library(gui STATIC ParkingGrid.cpp ParkingPhoto.cpp ParkingWindow.cpp)
 target_link_libraries(gui
-    PUBLIC project_options opencv_core
-    PRIVATE application opencv_highgui opencv_imgcodecs opencv_imgproc comdlg32)
+    PUBLIC core Qt6::Widgets
+    PRIVATE application Qt6::Concurrent)
+# 保留 ParkingLot::slots 等已有成员名。
+target_compile_definitions(gui PUBLIC QT_NO_KEYWORDS)

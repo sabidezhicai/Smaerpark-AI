@@ -10,8 +10,8 @@ Smaerpark AI 是一个学生小组项目，使用 C++ 分析本地停车场照�
 
 ## 依赖库
 
-- OpenCV 5.1.0 x64，放在项目根目录的 `third_party/opencv/`。项目使用 `core`、`imgproc`、`imgcodecs`、`highgui`、`dnn` 和 `geometry`，构建时会将 OpenCV DLL 复制到可执行文件旁。
-- Windows 文件选择对话框使用 Windows SDK 提供的 `comdlg32`。
+- OpenCV 5.1.0 x64 放在项目根目录的 `third_party/opencv/`。项目使用 `core`、`imgproc`、`imgcodecs`、`dnn` 和 `geometry`。
+- 界面使用 Qt Widgets 和 Qt Concurrent。已验证的 SDK 是 Qt 6.8.3 MSVC 2022 x64，可放在 `third_party/qt/6.8.3/msvc2022_64/`，或在 CMake 中将 `Qt6_DIR` 指向 SDK 的 `lib/cmake/Qt6/`。构建时会将 Qt 和 OpenCV 的运行文件复制到可执行文件旁。
 
 ## 模型
 

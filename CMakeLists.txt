@@ -18,8 +18,11 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 # ---------------------------------------------------------------- 依赖
 # 项目内 OpenCV（相对路径，不依赖系统安装）
 set(OpenCV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/opencv/build/x64/vc16/lib")
-find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs highgui dnn geometry)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs dnn geometry)
 message(STATUS "OpenCV ${OpenCV_VERSION}")
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Concurrent
+    PATHS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/qt/6.8.3/msvc2022_64")
 
 # ---------------------------------------------------------------- 公共编译设置
 add_library(project_options INTERFACE)

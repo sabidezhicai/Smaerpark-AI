@@ -1,284 +1,365 @@
 #include "Gui/ParkingWindow.h"
 
 #include "Application/Application.h"
-#include "Core/Types.h"
-#include "Gui/ImagePicker.h"
+#include "Gui/ParkingGrid.h"
+#include "Gui/ParkingWindowStyle.h"
+#include "Gui/SlotAppearance.h"
 
-#include <opencv2/highgui.hpp>
-#include <opencv2/imgcodecs.hpp>
-#include <opencv2/imgproc.hpp>
+#include <QCoreApplication>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QKeySequence>
+#include <QLabel>
+#include <QPushButton>
+#include <QShortcut>
+#include <QStackedWidget>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QtConcurrentRun>
 
 #include <algorithm>
 #include <cstdio>
-#include <cstring>
-#include <filesystem>
 #include <utility>
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
-namespace fs = std::filesystem;
-
 namespace psd {
+namespace {
 
-void ParkingWindow::init(int argc, char** argv) {
-#ifdef _WIN32
-    SetConsoleOutputCP(CP_UTF8);
-#endif
-
-    for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--selftest") == 0) {
-            selftest_ = true;
-        }
-    }
-
-    refreshAnalysis(false);
-
-    cv::namedWindow(kWindowTitle, cv::WINDOW_AUTOSIZE);
-    cv::setMouseCallback(kWindowTitle, &ParkingWindow::onMouse, this);
-
-    running_ = true;
-    framesLeft_ = selftest_ ? 3 : -1;
+QLabel* label(const QString& text, const char* objectName = nullptr) {
+    auto* widget = new QLabel(text);
+    widget->setTextFormat(Qt::PlainText);
+    if (objectName) widget->setObjectName(QString::fromLatin1(objectName));
+    return widget;
 }
 
-bool ParkingWindow::update() {
-    composeFrame();
-    cv::imshow(kWindowTitle, frame_);
-
-    const int key = cv::waitKey(15);   // 约 60 FPS
-    handleAction(std::exchange(pending_, Action::None));
-    handleKey(key);
-
-    if (!running_) return false;
-    if (framesLeft_ > 0 && --framesLeft_ == 0) return false;
-    return true;
+QFrame* card() {
+    auto* frame = new QFrame;
+    frame->setObjectName(QStringLiteral("card"));
+    return frame;
 }
 
-void ParkingWindow::destroy() {
-    if (selftest_) {
-        cv::imwrite("selftest_frame.png", frame_);
-        std::printf("[selftest] 画面已存为 selftest_frame.png\n");
-    }
-    cv::destroyWindow(kWindowTitle);
+QWidget* createMetricCard(const QString& title, QLabel*& value, const char* styleName) {
+    auto* frame = card();
+    auto* layout = new QVBoxLayout(frame);
+    layout->setContentsMargins(16, 9, 16, 9);
+    layout->setSpacing(1);
+    layout->addWidget(label(title, "muted"));
+    value = label(QStringLiteral("0"), styleName);
+    layout->addWidget(value);
+    return frame;
 }
 
-void ParkingWindow::refreshAnalysis(bool force) {
-    previews_.clear();
-    current_ = 0;
-    application_.refreshAnalysis(force, [this](const cv::Mat& photo) {
-        previews_.push_back(Gui::makePreview(photo));
+QString carColor(const Slot& slot) {
+    return slot.car ? carColorLabel(slot.car->color) : QStringLiteral("—");
+}
+
+void showPlate(QLabel* field, const Slot& slot) {
+    const bool failed = slot.car && slot.car->plateMissing;
+    field->setText(failed ? kPlateReadFailure
+                         : slot.car ? QString::fromStdString(slot.car->plate) : QStringLiteral("—"));
+    field->setStyleSheet(failed ? QStringLiteral("color: #b42536; font-weight: 600;") : QString());
+}
+
+PhotoPreview makePreview(const cv::Mat& image) {
+    constexpr int kPreviewSide = 1600;
+    const QImage view(image.data, image.cols, image.rows, static_cast<qsizetype>(image.step),
+                      QImage::Format_BGR888);
+    auto preview = std::max(image.cols, image.rows) > kPreviewSide
+        ? view.scaled(kPreviewSide, kPreviewSide, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+        : view.copy();
+    return {std::move(preview), view.size()};
+}
+
+}  // namespace
+
+ParkingWindow::ParkingWindow() {
+    setWindowTitle(QStringLiteral("Smaerpark AI"));
+    setMinimumSize(740, 620);
+    resize(1080, 760);
+    setStyleSheet(QString::fromLatin1(kParkingWindowStyle));
+
+    auto* root = new QWidget;
+    root->setObjectName(QStringLiteral("root"));
+    auto* layout = new QVBoxLayout(root);
+    layout->setContentsMargins(26, 18, 26, 14);
+    layout->setSpacing(12);
+    setCentralWidget(root);
+
+    auto* header = new QHBoxLayout;
+    header->addWidget(label(QStringLiteral("Smaerpark AI"), "brand"));
+    header->addStretch();
+    rerunButton_ = new QPushButton(QStringLiteral("重新检测"));
+    header->addWidget(rerunButton_);
+    layout->addLayout(header);
+
+    pages_ = new QStackedWidget;
+    overview_ = createOverview();
+    detail_ = createDetail();
+    pages_->addWidget(overview_);
+    pages_->addWidget(detail_);
+    layout->addWidget(pages_, 1);
+
+    auto* footer = new QHBoxLayout;
+    status_ = label(QString(), "muted");
+    footer->addWidget(status_, 1);
+    importButton_ = new QPushButton(QStringLiteral("导入照片"));
+    importButton_->setObjectName(QStringLiteral("primary"));
+    footer->addWidget(importButton_);
+    layout->addLayout(footer);
+
+    connect(importButton_, &QPushButton::clicked, this, &ParkingWindow::importPhoto);
+    connect(rerunButton_, &QPushButton::clicked, this, [this] { analyze(true); });
+    connect(&analysis_, &QFutureWatcher<AnalysisResult>::finished, this, &ParkingWindow::analysisFinished);
+    connect(new QShortcut(QKeySequence(Qt::Key_I), this), &QShortcut::activated,
+            this, &ParkingWindow::importPhoto);
+    connect(new QShortcut(QKeySequence(Qt::Key_R), this), &QShortcut::activated,
+            this, [this] { analyze(true); });
+    connect(new QShortcut(QKeySequence(Qt::Key_Escape), this), &QShortcut::activated, this, [this] {
+        if (pages_->currentWidget() == detail_) showOverview();
+        else close();
     });
+    connect(new QShortcut(QKeySequence(Qt::Key_Q), this), &QShortcut::activated, this, &QWidget::close);
+    connect(new QShortcut(QKeySequence(Qt::Key_N), this), &QShortcut::activated,
+            this, [this] { moveDetail(1); });
+    connect(new QShortcut(QKeySequence(Qt::Key_P), this), &QShortcut::activated,
+            this, [this] { moveDetail(-1); });
 }
 
-void ParkingWindow::importImage() {
-    const auto source = chooseParkingImage();
-    if (source.empty()) return;
+QWidget* ParkingWindow::createOverview() {
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(12);
+    layout->addWidget(label(QStringLiteral("车位总览"), "heading"));
 
-    const auto imported = application_.importImage(source);
-    switch (imported.error) {
-        case Application::ImportError::ImageRootMissing:
-            importError_ = "Import failed: cannot locate the project image folder.";
-            return;
-        case Application::ImportError::InvalidImage:
-            importError_ = "Import failed: select a readable JPG or PNG.";
-            return;
-        case Application::ImportError::SaveFailed:
-            importError_ = "Import failed: cannot save the photo.";
-            return;
-        case Application::ImportError::None:
-            break;
-    }
+    grid_ = new ParkingGrid([this](auto index) { showHover(index); },
+                            [this](auto index) { showDetail(index); });
+    layout->addWidget(grid_);
 
-    importError_.clear();
-    refreshAnalysis(false);
-    const auto importedPath = imported.file.generic_u8string();
-    const auto& slots = application_.lot().slots;
-    const auto slot = std::find_if(slots.begin(), slots.end(), [&](const Slot& entry) {
-        return entry.sourceFile == importedPath;
-    });
-    if (slot != slots.end()) current_ = static_cast<std::size_t>(slot - slots.begin());
+    auto* metrics = new QHBoxLayout;
+    metrics->setSpacing(12);
+    metrics->addWidget(createMetricCard(QStringLiteral("有效车位总数"), total_, "total"));
+    metrics->addWidget(createMetricCard(QStringLiteral("已占用"), occupied_, "occupied"));
+    metrics->addWidget(createMetricCard(QStringLiteral("空置"), empty_, "available"));
+    layout->addLayout(metrics);
+
+    unknown_ = label(QString(), "muted");
+    unknown_->hide();
+    layout->addWidget(unknown_);
+
+    auto* info = card();
+    auto* infoLayout = new QVBoxLayout(info);
+    infoLayout->setContentsMargins(16, 8, 16, 12);
+    infoLayout->setSpacing(6);
+    auto* infoHeader = new QHBoxLayout;
+    infoHeader->addWidget(label(QStringLiteral("车位信息"), "section"));
+    hoverSlot_ = label(QStringLiteral("将鼠标移到车位方格查看车辆信息"), "muted");
+    infoHeader->addSpacing(12);
+    infoHeader->addWidget(hoverSlot_, 1);
+    infoLayout->addLayout(infoHeader);
+
+    auto* fields = new QHBoxLayout;
+    fields->addWidget(label(QStringLiteral("车身颜色"), "muted"));
+    hoverColor_ = label(QStringLiteral("—"));
+    fields->addWidget(hoverColor_, 1);
+    fields->addWidget(label(QStringLiteral("车牌"), "muted"));
+    hoverPlate_ = label(QStringLiteral("—"));
+    fields->addWidget(hoverPlate_, 1);
+    infoLayout->addLayout(fields);
+    layout->addWidget(info);
+    layout->addStretch();
+    return page;
 }
 
-void ParkingWindow::rerun() {
-    importError_.clear();
-    rerunning_ = true;
-    composeFrame();
-    cv::imshow(kWindowTitle, frame_);
-    const int key = cv::waitKey(1);
-    if (key == 27 || key == 'q' || key == 'Q') {
-        handleAction(Action::Quit);
-    } else {
-        std::printf("强制重跑所有分组\n");
-        refreshAnalysis(true);
-    }
+QWidget* ParkingWindow::createDetail() {
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(12);
 
-    // 重跑期间积压的 R 或翻页键已经过时，只保留退出请求。
-    for (int pendingKey = cv::pollKey(); pendingKey >= 0; pendingKey = cv::pollKey()) {
-        if (pendingKey == 27 || pendingKey == 'q' || pendingKey == 'Q') {
-            handleAction(Action::Quit);
-        }
-    }
-    rerunning_ = false;
-}
+    auto* header = new QHBoxLayout;
+    auto* back = new QPushButton(QStringLiteral("‹  返回总览"));
+    connect(back, &QPushButton::clicked, this, &ParkingWindow::showOverview);
+    header->addWidget(back);
+    detailTitle_ = label(QString(), "heading");
+    header->addSpacing(6);
+    header->addWidget(detailTitle_, 1);
+    layout->addLayout(header);
 
-GuiState ParkingWindow::buildGuiState() const {
-    GuiState state;
-    state.pages = static_cast<int>(previews_.size());
-    state.page = static_cast<int>(current_);
-    state.canPrev = !rerunning_ && state.pages > 1;
-    state.canNext = !rerunning_ && state.pages > 1;
-    state.canImport = !rerunning_;
-    state.canRerun = !rerunning_;
-    state.hint = "keys: I/N/P/R/Q";
-    state.hover = hover_;
+    auto* content = new QHBoxLayout;
+    content->setSpacing(12);
+    photo_ = new ParkingPhoto;
+    content->addWidget(photo_, 1);
 
-    const auto& lot = application_.lot();
-    const auto stats = lot.stats();
-    state.stats = {
-        {"Total", std::to_string(stats.total)},
-        {"Occupied", std::to_string(stats.occupied)},
-        {"Empty", std::to_string(stats.empty)},
+    auto* info = card();
+    info->setFixedWidth(258);
+    auto* infoLayout = new QVBoxLayout(info);
+    infoLayout->setContentsMargins(15, 16, 15, 16);
+    infoLayout->setSpacing(13);
+    infoLayout->addWidget(label(QStringLiteral("检测结果"), "section"));
+    photoSource_ = label(QString(), "muted");
+    photoSource_->setWordWrap(true);
+    infoLayout->addWidget(photoSource_);
+
+    auto* form = new QFormLayout;
+    form->setHorizontalSpacing(14);
+    form->setVerticalSpacing(12);
+    const auto addField = [&](const QString& name, QLabel*& value) {
+        value = label(QString());
+        form->addRow(label(name, "muted"), value);
     };
-
-    if (rerunning_) {
-        state.title = "Rerunning all groups...";
-        return state;
-    }
-
-    if (previews_.empty()) {
-        state.title = "no images under Image/";
-        state.subtitle = importError_;
-        return state;
-    }
-
-    const Slot& slot = lot.slots[current_];
-
-    // 顶部副标题：几何状态 + 车辆框数 + 判定结果
-    const char* stateName = slot.state == SlotState::Occupied ? "occupied"
-                            : slot.state == SlotState::Empty  ? "empty"
-                                                              : "unknown";
-    char subtitle[192];
-    if (slot.car) {
-        std::snprintf(subtitle, sizeof(subtitle),
-                      "quad: %s   vehicles: %d   -> %s (score %.2f)",
-                      slot.quadDetected ? "ok" : "FAILED",
-                      static_cast<int>(slot.rawDetections.size()), stateName,
-                      slot.car->score);
-    } else {
-        std::snprintf(subtitle, sizeof(subtitle), "quad: %s   vehicles: %d   -> %s",
-                      slot.quadDetected ? "ok" : "FAILED",
-                      static_cast<int>(slot.rawDetections.size()), stateName);
-    }
-
-    state.title = fs::u8path(slot.sourceFile).filename().u8string() + "   [" + slot.group + "]";
-    state.subtitle = subtitle;
-    if (!application_.detectorReady()) {
-        state.subtitle = "quad: " + std::string(slot.quadDetected ? "ok" : "FAILED") +
-                         "   detector: not loaded";
-    }
-    if (!importError_.empty()) state.subtitle = importError_;
-    return state;
+    addField(QStringLiteral("车位状态"), detailState_);
+    addField(QStringLiteral("车位边界"), geometry_);
+    addField(QStringLiteral("整图检出车辆"), detections_);
+    addField(QStringLiteral("车身颜色"), detailColor_);
+    addField(QStringLiteral("车牌"), detailPlate_);
+    addField(QStringLiteral("检测置信度"), confidence_);
+    infoLayout->addLayout(form);
+    infoLayout->addStretch();
+    content->addWidget(info);
+    layout->addLayout(content, 1);
+    return page;
 }
 
-void ParkingWindow::composeFrame() {
-    if (previews_.empty()) {
-        frame_ = cv::Mat(360, Gui::kMinCanvasWidth, CV_8UC3, style::background);
-        state_ = buildGuiState();
-        gui_.draw(frame_, state_);
+void ParkingWindow::start(bool selfTest) {
+    selfTest_ = selfTest;
+    analyze(false);
+}
+
+void ParkingWindow::analyze(bool force, std::filesystem::path source) {
+    if (analyzing_) return;
+    analyzing_ = true;
+    importButton_->setEnabled(false);
+    rerunButton_->setEnabled(false);
+    grid_->setEnabled(false);
+    status_->setText(source.empty() ? QStringLiteral("正在分析车位…")
+                                    : QStringLiteral("正在导入并分析照片…"));
+    analysis_.setFuture(QtConcurrent::run(&ParkingWindow::runAnalysis, force, std::move(source)));
+}
+
+ParkingWindow::AnalysisResult ParkingWindow::runAnalysis(bool force, const std::filesystem::path& source) {
+    AnalysisResult result;
+    Application application;
+    if (!source.empty()) {
+        const auto imported = application.importImage(source);
+        switch (imported.error) {
+            case Application::ImportError::None:
+                result.importedFile = imported.file;
+                break;
+            case Application::ImportError::ImageRootMissing:
+                result.error = QStringLiteral("找不到项目的照片目录。");
+                return result;
+            case Application::ImportError::InvalidImage:
+                result.error = QStringLiteral("无法读取照片，请选择有效的 JPG 或 PNG 文件。");
+                return result;
+            case Application::ImportError::SaveFailed:
+                result.error = QStringLiteral("无法保存照片，请检查项目目录是否可写。");
+                return result;
+        }
+    }
+    application.refreshAnalysis(force, [&](const cv::Mat& image) {
+        result.photos.push_back(makePreview(image));
+    });
+    result.lot = application.lot();
+    result.detectorReady = application.detectorReady();
+    return result;
+}
+
+void ParkingWindow::analysisFinished() {
+    analyzing_ = false;
+    importButton_->setEnabled(true);
+    rerunButton_->setEnabled(true);
+    grid_->setEnabled(true);
+    auto updated = analysis_.result();
+    if (!updated.error.isEmpty()) {
+        status_->setText(updated.error);
         return;
     }
 
-    const cv::Mat& preview = previews_[current_];
-    const Slot& slot = application_.lot().slots[current_];
+    result_ = std::move(updated);
+    showOverview();
+    grid_->setParkingLot(result_.lot);
+    const auto stats = result_.lot.stats();
+    total_->setText(QString::number(stats.total));
+    occupied_->setText(QString::number(stats.occupied));
+    empty_->setText(QString::number(stats.empty));
+    unknown_->setText(QStringLiteral("另有 %1 个车位未判定").arg(stats.unknown));
+    unknown_->setVisible(stats.unknown > 0);
+    status_->setText(result_.detectorReady ? QString() : QStringLiteral("车辆检测模型未加载"));
 
-    // 画布 = 图片 + 顶部/底部工具栏，工具栏不压住图片内容
-    const int w = preview.cols;
-    const int h = preview.rows;
-    const int frameWidth = std::max(w, Gui::kMinCanvasWidth);
-    frame_ = cv::Mat(h + Gui::kTopBar + Gui::kBottomBar, frameWidth, CV_8UC3, style::background);
-    const cv::Rect imageArea((frameWidth - w) / 2, Gui::kTopBar, w, h);
-    preview.copyTo(frame_(imageArea));
-    drawSlotOverlay(slot, imageArea);
-
-    state_ = buildGuiState();
-    gui_.draw(frame_, state_);
+    if (!result_.importedFile.empty()) {
+        const auto source = result_.importedFile.generic_u8string();
+        const auto& records = result_.lot.slots;
+        const auto match = std::find_if(records.begin(), records.end(),
+                                        [&](const Slot& slot) { return slot.sourceFile == source; });
+        if (match != records.end()) {
+            showDetail(static_cast<std::size_t>(match - records.begin()));
+        }
+    }
+    if (selfTest_) {
+        QTimer::singleShot(0, this, [this] {
+            const bool saved = grab().save(QStringLiteral("selftest_frame.png"));
+            if (saved) std::puts("[selftest] selftest_frame.png");
+            QCoreApplication::exit(saved ? 0 : 1);
+        });
+    }
 }
 
-// 把车位四边形画到 frame_ 上：占用＝红、空置＝绿、未判定＝灰（失败另附文字）
-void ParkingWindow::drawSlotOverlay(const Slot& slot, const cv::Rect& imageArea) {
-    if (!slot.quadDetected) {
-        cv::putText(frame_, "SLOT GEOMETRY FAILED", cv::Point(24, imageArea.y + 44),
-                    cv::FONT_HERSHEY_SIMPLEX, 1.0, style::alert, 2, cv::LINE_AA);
+void ParkingWindow::importPhoto() {
+    if (analyzing_) return;
+    const auto file = QFileDialog::getOpenFileName(this, QStringLiteral("选择停车照片"), QString(),
+                                                  QStringLiteral("照片 (*.jpg *.jpeg *.png)"));
+    if (!file.isEmpty()) analyze(false, std::filesystem::path(file.toStdWString()));
+}
+
+void ParkingWindow::showOverview() {
+    pages_->setCurrentWidget(overview_);
+    showHover(std::nullopt);
+}
+
+void ParkingWindow::showHover(std::optional<std::size_t> index) {
+    if (!index || *index >= result_.lot.slots.size()) {
+        hoverSlot_->setText(QStringLiteral("将鼠标移到车位方格查看车辆信息"));
+        hoverColor_->setText(QStringLiteral("—"));
+        hoverPlate_->setText(QStringLiteral("—"));
+        hoverPlate_->setStyleSheet(QString());
         return;
     }
-
-    const cv::Scalar color = slot.state == SlotState::Occupied ? style::alert
-                             : slot.state == SlotState::Empty  ? style::accent
-                                                               : style::dim;
-
-    const auto pts = slot.quad.toPixels(imageArea.width, imageArea.height);
-    const cv::Point offset = imageArea.tl();
-    for (size_t i = 0; i < pts.size(); ++i) {
-        const cv::Point a = pts[i] + offset;
-        const cv::Point b = pts[(i + 1) % pts.size()] + offset;
-        cv::line(frame_, a, b, color, 3);
-        cv::circle(frame_, a, 6, style::alert, -1);
-    }
+    const auto& slot = result_.lot.slots[*index];
+    hoverSlot_->setText(QStringLiteral("%1 · %2 · %3").arg(
+        QString::fromStdString(slot.group), slotLabel(slot), slotStateLabel(slot.state)));
+    hoverColor_->setText(carColor(slot));
+    showPlate(hoverPlate_, slot);
 }
 
-void ParkingWindow::handleAction(Action action) {
-    switch (action) {
-        case Action::Prev:
-            importError_.clear();
-            if (!previews_.empty()) current_ = (current_ + previews_.size() - 1) % previews_.size();
-            break;
-        case Action::Next:
-            importError_.clear();
-            if (!previews_.empty()) current_ = (current_ + 1) % previews_.size();
-            break;
-        case Action::Import:
-            importImage();
-            break;
-        case Action::Rerun:
-            rerun();
-            break;
-        case Action::Quit:
-            running_ = false;
-            break;
-        case Action::None:
-            break;
-    }
+void ParkingWindow::showDetail(std::size_t index) {
+    detailIndex_ = index;
+    const auto& slot = result_.lot.slots[index];
+    detailTitle_->setText(QStringLiteral("车位 %1").arg(slotLabel(slot)));
+    photoSource_->setText(QStringLiteral("%1\n%2").arg(
+        QString::fromStdString(slot.group),
+        QFileInfo(QString::fromStdString(slot.sourceFile)).fileName()));
+    detailState_->setText(slotStateLabel(slot.state));
+    detailState_->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;")
+                                   .arg(slotStateColor(slot.state).name()));
+    geometry_->setText(slot.quadDetected ? QStringLiteral("已识别") : QStringLiteral("未识别"));
+    detections_->setText(result_.detectorReady && slot.quadDetected
+        ? QString::number(static_cast<qulonglong>(slot.rawDetections.size())) : QStringLiteral("—"));
+    detailColor_->setText(carColor(slot));
+    showPlate(detailPlate_, slot);
+    confidence_->setText(slot.car ? QString::number(slot.car->score * 100, 'f', 1) + '%'
+                                 : QStringLiteral("—"));
+    photo_->setPhoto(result_.photos[index], slot);
+    pages_->setCurrentWidget(detail_);
 }
 
-void ParkingWindow::handleKey(int key) {
-    switch (key) {
-        case 27:
-        case 'q':
-        case 'Q': handleAction(Action::Quit); break;
-        case 'n':
-        case 'N':
-        case ' ': handleAction(Action::Next); break;
-        case 'p':
-        case 'P': handleAction(Action::Prev); break;
-        case 'i':
-        case 'I': handleAction(Action::Import); break;
-        case 'r':
-        case 'R': handleAction(Action::Rerun); break;
-        default: break;
-    }
-}
-
-void ParkingWindow::onMouse(int event, int x, int y, int, void* userdata) {
-    auto* self = static_cast<ParkingWindow*>(userdata);
-    const cv::Point pt(x, y);
-
-    if (event == cv::EVENT_MOUSEMOVE) {
-        self->hover_ = pt;
-    } else if (event == cv::EVENT_LBUTTONDOWN) {
-        self->hover_ = pt;
-        self->pending_ = self->gui_.hitTest(self->frame_, pt, self->state_);
-    }
+void ParkingWindow::moveDetail(int offset) {
+    if (pages_->currentWidget() != detail_ || analyzing_) return;
+    const auto size = result_.lot.slots.size();
+    const auto next = offset > 0 ? (detailIndex_ + 1) % size : (detailIndex_ + size - 1) % size;
+    showDetail(next);
 }
 
 }  // namespace psd
