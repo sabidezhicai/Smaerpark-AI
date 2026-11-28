@@ -18,8 +18,11 @@ add_custom_command(TARGET SmaerparkAI POST_BUILD
     COMMENT "复制 OpenCV DLL 到 SmaerparkAI 输出目录"
     VERBATIM)
 
+set(qt_deploy_temp_dir "${CMAKE_CURRENT_BINARY_DIR}/qt-deploy/$<CONFIG>")
 add_custom_command(TARGET SmaerparkAI POST_BUILD
-    COMMAND Qt6::windeployqt "$<IF:$<CONFIG:Debug>,--debug,--release>"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${qt_deploy_temp_dir}"
+    COMMAND ${CMAKE_COMMAND} -E env "TMP=${qt_deploy_temp_dir}" "TEMP=${qt_deploy_temp_dir}"
+        "$<TARGET_FILE:Qt6::windeployqt>" "$<IF:$<CONFIG:Debug>,--debug,--release>"
         --no-translations --no-compiler-runtime "$<TARGET_FILE:SmaerparkAI>"
     COMMENT "将 Qt 运行库和平台插件复制到 SmaerparkAI 输出目录"
     VERBATIM)
