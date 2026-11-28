@@ -39,7 +39,7 @@ void drawNotice(QPainter& painter, const QRectF& imageArea, QPointF anchor,
 
 ParkingPhoto::ParkingPhoto(QWidget* parent) : QWidget(parent) {
     setMinimumSize(350, 300);
-    setAccessibleName(QStringLiteral("检测照片和车位边界"));
+    setAccessibleName(QStringLiteral("Photo and detected parking space boundary"));
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 }
 
@@ -84,7 +84,7 @@ void ParkingPhoto::paintEvent(QPaintEvent*) {
         painter.setBrush(Qt::NoBrush);
         painter.drawPolygon(border);
     } else {
-        drawNotice(painter, imageArea, pixel(0.5, 0.08), QStringLiteral("车位边界未识别"),
+        drawNotice(painter, imageArea, pixel(0.5, 0.08), QStringLiteral("Space boundary not detected"),
                    QColor("#f4c879"));
     }
     if (plateAnchor_) {

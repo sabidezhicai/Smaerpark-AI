@@ -9,9 +9,9 @@ namespace psd {
 
 inline QString slotStateLabel(SlotState state) {
     switch (state) {
-        case SlotState::Occupied: return QStringLiteral("已占用");
-        case SlotState::Empty: return QStringLiteral("空置");
-        case SlotState::Unknown: return QStringLiteral("未判定");
+        case SlotState::Occupied: return QStringLiteral("Occupied");
+        case SlotState::Empty: return QStringLiteral("Vacant");
+        case SlotState::Unknown: return QStringLiteral("Unassessed");
     }
     return {};
 }
@@ -26,26 +26,15 @@ inline QColor slotStateColor(SlotState state) {
 }
 
 inline QString slotLabel(const Slot& slot) {
-    return slot.id.empty() ? QStringLiteral("未知") : QString::fromStdString(slot.id);
+    return slot.id.empty() || slot.id == u8"未知" ? QStringLiteral("Unknown") : QString::fromStdString(slot.id);
 }
 
 inline QString carColorLabel(CarColor color) {
-    switch (color) {
-        case CarColor::White: return QStringLiteral("白色");
-        case CarColor::Black: return QStringLiteral("黑色");
-        case CarColor::Gray: return QStringLiteral("灰色");
-        case CarColor::Silver: return QStringLiteral("银色");
-        case CarColor::Red: return QStringLiteral("红色");
-        case CarColor::Blue: return QStringLiteral("蓝色");
-        case CarColor::Green: return QStringLiteral("绿色");
-        case CarColor::Yellow: return QStringLiteral("黄色");
-        case CarColor::Brown: return QStringLiteral("棕色");
-        case CarColor::Other: return QStringLiteral("其他");
-        case CarColor::Unknown: return QStringLiteral("未知");
-    }
-    return {};
+    auto name = QString::fromLatin1(toString(color));
+    name[0] = name.at(0).toUpper();
+    return name;
 }
 
-inline const QString kPlateReadFailure = QStringLiteral("获取信息失败");
+inline const QString kPlateReadFailure = QStringLiteral("Plate unreadable");
 
 }  // namespace psd

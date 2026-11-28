@@ -27,6 +27,8 @@
 namespace psd {
 namespace {
 
+const auto kHoverHint = QStringLiteral("Hover over a space to see vehicle details");
+
 QLabel* label(const QString& text, const char* objectName = nullptr) {
     auto* widget = new QLabel(text);
     widget->setTextFormat(Qt::PlainText);
@@ -90,7 +92,7 @@ ParkingWindow::ParkingWindow() {
     auto* header = new QHBoxLayout;
     header->addWidget(label(QStringLiteral("Smaerpark AI"), "brand"));
     header->addStretch();
-    rerunButton_ = new QPushButton(QStringLiteral("重新检测"));
+    rerunButton_ = new QPushButton(QStringLiteral("Reanalyze"));
     header->addWidget(rerunButton_);
     layout->addLayout(header);
 
@@ -104,7 +106,7 @@ ParkingWindow::ParkingWindow() {
     auto* footer = new QHBoxLayout;
     status_ = label(QString(), "muted");
     footer->addWidget(status_, 1);
-    importButton_ = new QPushButton(QStringLiteral("导入照片"));
+    importButton_ = new QPushButton(QStringLiteral("Import photo"));
     importButton_->setObjectName(QStringLiteral("primary"));
     footer->addWidget(importButton_);
     layout->addLayout(footer);
@@ -132,7 +134,7 @@ QWidget* ParkingWindow::createOverview() {
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(12);
-    layout->addWidget(label(QStringLiteral("车位总览"), "heading"));
+    layout->addWidget(label(QStringLiteral("Parking overview"), "heading"));
 
     grid_ = new ParkingGrid([this](auto index) { showHover(index); },
                             [this](auto index) { showDetail(index); });
@@ -140,9 +142,9 @@ QWidget* ParkingWindow::createOverview() {
 
     auto* metrics = new QHBoxLayout;
     metrics->setSpacing(12);
-    metrics->addWidget(createMetricCard(QStringLiteral("有效车位总数"), total_, "total"));
-    metrics->addWidget(createMetricCard(QStringLiteral("已占用"), occupied_, "occupied"));
-    metrics->addWidget(createMetricCard(QStringLiteral("空置"), empty_, "available"));
+    metrics->addWidget(createMetricCard(QStringLiteral("Assessed spaces"), total_, "total"));
+    metrics->addWidget(createMetricCard(QStringLiteral("Occupied"), occupied_, "occupied"));
+    metrics->addWidget(createMetricCard(QStringLiteral("Vacant"), empty_, "available"));
     layout->addLayout(metrics);
 
     unknown_ = label(QString(), "muted");
@@ -154,17 +156,17 @@ QWidget* ParkingWindow::createOverview() {
     infoLayout->setContentsMargins(16, 8, 16, 12);
     infoLayout->setSpacing(6);
     auto* infoHeader = new QHBoxLayout;
-    infoHeader->addWidget(label(QStringLiteral("车位信息"), "section"));
-    hoverSlot_ = label(QStringLiteral("将鼠标移到车位方格查看车辆信息"), "muted");
+    infoHeader->addWidget(label(QStringLiteral("Space details"), "section"));
+    hoverSlot_ = label(kHoverHint, "muted");
     infoHeader->addSpacing(12);
     infoHeader->addWidget(hoverSlot_, 1);
     infoLayout->addLayout(infoHeader);
 
     auto* fields = new QHBoxLayout;
-    fields->addWidget(label(QStringLiteral("车身颜色"), "muted"));
+    fields->addWidget(label(QStringLiteral("Vehicle color"), "muted"));
     hoverColor_ = label(QStringLiteral("—"));
     fields->addWidget(hoverColor_, 1);
-    fields->addWidget(label(QStringLiteral("车牌"), "muted"));
+    fields->addWidget(label(QStringLiteral("License plate"), "muted"));
     hoverPlate_ = label(QStringLiteral("—"));
     fields->addWidget(hoverPlate_, 1);
     infoLayout->addLayout(fields);
@@ -180,7 +182,7 @@ QWidget* ParkingWindow::createDetail() {
     layout->setSpacing(12);
 
     auto* header = new QHBoxLayout;
-    auto* back = new QPushButton(QStringLiteral("‹  返回总览"));
+    auto* back = new QPushButton(QStringLiteral("‹  Back to overview"));
     connect(back, &QPushButton::clicked, this, &ParkingWindow::showOverview);
     header->addWidget(back);
     detailTitle_ = label(QString(), "heading");
@@ -198,7 +200,7 @@ QWidget* ParkingWindow::createDetail() {
     auto* infoLayout = new QVBoxLayout(info);
     infoLayout->setContentsMargins(15, 16, 15, 16);
     infoLayout->setSpacing(13);
-    infoLayout->addWidget(label(QStringLiteral("检测结果"), "section"));
+    infoLayout->addWidget(label(QStringLiteral("Detection results"), "section"));
     photoSource_ = label(QString(), "muted");
     photoSource_->setWordWrap(true);
     infoLayout->addWidget(photoSource_);
@@ -210,12 +212,12 @@ QWidget* ParkingWindow::createDetail() {
         value = label(QString());
         form->addRow(label(name, "muted"), value);
     };
-    addField(QStringLiteral("车位状态"), detailState_);
-    addField(QStringLiteral("车位边界"), geometry_);
-    addField(QStringLiteral("整图检出车辆"), detections_);
-    addField(QStringLiteral("车身颜色"), detailColor_);
-    addField(QStringLiteral("车牌"), detailPlate_);
-    addField(QStringLiteral("检测置信度"), confidence_);
+    addField(QStringLiteral("Space status"), detailState_);
+    addField(QStringLiteral("Space boundary"), geometry_);
+    addField(QStringLiteral("Vehicles in photo"), detections_);
+    addField(QStringLiteral("Vehicle color"), detailColor_);
+    addField(QStringLiteral("License plate"), detailPlate_);
+    addField(QStringLiteral("Confidence"), confidence_);
     infoLayout->addLayout(form);
     infoLayout->addStretch();
     content->addWidget(info);
@@ -234,8 +236,8 @@ void ParkingWindow::analyze(bool force, std::filesystem::path source) {
     importButton_->setEnabled(false);
     rerunButton_->setEnabled(false);
     grid_->setEnabled(false);
-    status_->setText(source.empty() ? QStringLiteral("正在分析车位…")
-                                    : QStringLiteral("正在导入并分析照片…"));
+    status_->setText(source.empty() ? QStringLiteral("Analyzing parking spaces…")
+                                    : QStringLiteral("Importing and analyzing photo…"));
     analysis_.setFuture(QtConcurrent::run(&ParkingWindow::runAnalysis, force, std::move(source)));
 }
 
@@ -249,13 +251,13 @@ ParkingWindow::AnalysisResult ParkingWindow::runAnalysis(bool force, const std::
                 result.importedFile = imported.file;
                 break;
             case Application::ImportError::ImageRootMissing:
-                result.error = QStringLiteral("找不到项目的照片目录。");
+                result.error = QStringLiteral("The project photo folder could not be found.");
                 return result;
             case Application::ImportError::InvalidImage:
-                result.error = QStringLiteral("无法读取照片，请选择有效的 JPG 或 PNG 文件。");
+                result.error = QStringLiteral("Could not read the photo. Choose a valid JPG or PNG file.");
                 return result;
             case Application::ImportError::SaveFailed:
-                result.error = QStringLiteral("无法保存照片，请检查项目目录是否可写。");
+                result.error = QStringLiteral("Could not save the photo. Check write access to the project folder.");
                 return result;
         }
     }
@@ -285,9 +287,9 @@ void ParkingWindow::analysisFinished() {
     total_->setText(QString::number(stats.total));
     occupied_->setText(QString::number(stats.occupied));
     empty_->setText(QString::number(stats.empty));
-    unknown_->setText(QStringLiteral("另有 %1 个车位未判定").arg(stats.unknown));
+    unknown_->setText(QStringLiteral("Unassessed spaces (%1)").arg(stats.unknown));
     unknown_->setVisible(stats.unknown > 0);
-    status_->setText(result_.detectorReady ? QString() : QStringLiteral("车辆检测模型未加载"));
+    status_->setText(result_.detectorReady ? QString() : QStringLiteral("Vehicle detection model unavailable"));
 
     if (!result_.importedFile.empty()) {
         const auto source = result_.importedFile.generic_u8string();
@@ -309,8 +311,8 @@ void ParkingWindow::analysisFinished() {
 
 void ParkingWindow::importPhoto() {
     if (analyzing_) return;
-    const auto file = QFileDialog::getOpenFileName(this, QStringLiteral("选择停车照片"), QString(),
-                                                  QStringLiteral("照片 (*.jpg *.jpeg *.png)"));
+    const auto file = QFileDialog::getOpenFileName(this, QStringLiteral("Select a parking photo"), QString(),
+                                                  QStringLiteral("Images (*.jpg *.jpeg *.png)"));
     if (!file.isEmpty()) analyze(false, std::filesystem::path(file.toStdWString()));
 }
 
@@ -321,7 +323,7 @@ void ParkingWindow::showOverview() {
 
 void ParkingWindow::showHover(std::optional<std::size_t> index) {
     if (!index || *index >= result_.lot.slots.size()) {
-        hoverSlot_->setText(QStringLiteral("将鼠标移到车位方格查看车辆信息"));
+        hoverSlot_->setText(kHoverHint);
         hoverColor_->setText(QStringLiteral("—"));
         hoverPlate_->setText(QStringLiteral("—"));
         hoverPlate_->setStyleSheet(QString());
@@ -337,14 +339,14 @@ void ParkingWindow::showHover(std::optional<std::size_t> index) {
 void ParkingWindow::showDetail(std::size_t index) {
     detailIndex_ = index;
     const auto& slot = result_.lot.slots[index];
-    detailTitle_->setText(QStringLiteral("车位 %1").arg(slotLabel(slot)));
+    detailTitle_->setText(QStringLiteral("Space %1").arg(slotLabel(slot)));
     photoSource_->setText(QStringLiteral("%1\n%2").arg(
         QString::fromStdString(slot.group),
         QFileInfo(QString::fromStdString(slot.sourceFile)).fileName()));
     detailState_->setText(slotStateLabel(slot.state));
     detailState_->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;")
                                    .arg(slotStateColor(slot.state).name()));
-    geometry_->setText(slot.quadDetected ? QStringLiteral("已识别") : QStringLiteral("未识别"));
+    geometry_->setText(slot.quadDetected ? QStringLiteral("Detected") : QStringLiteral("Not detected"));
     detections_->setText(result_.detectorReady && slot.quadDetected
         ? QString::number(static_cast<qulonglong>(slot.rawDetections.size())) : QStringLiteral("—"));
     detailColor_->setText(carColor(slot));

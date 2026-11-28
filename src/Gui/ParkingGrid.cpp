@@ -33,7 +33,7 @@ ParkingGrid::ParkingGrid(HoverCallback onHover, SelectCallback onSelect, QWidget
     setFrameShape(QFrame::NoFrame);
     setWidgetResizable(true);
     setMinimumHeight(210);
-    setAccessibleName(QStringLiteral("车位分组"));
+    setAccessibleName(QStringLiteral("Parking groups"));
 }
 
 void ParkingGrid::setParkingLot(const ParkingLot& parkingLot) {
@@ -47,7 +47,7 @@ void ParkingGrid::setParkingLot(const ParkingLot& parkingLot) {
     tiles_.clear();
     columnCount_ = 0;
     if (parkingLot.slots.empty()) {
-        auto* empty = new QLabel(QStringLiteral("暂无车位。导入一张停车照片开始分析。"));
+        auto* empty = new QLabel(QStringLiteral("No parking spaces yet. Import a photo to start."));
         empty->setProperty("muted", true);
         layout->addWidget(empty, 0, 0);
     }
