@@ -33,7 +33,7 @@ private:
     void handleKey(int key);
     static void onMouse(int event, int x, int y, int flags, void* userdata);
 
-    static constexpr const char* kWindowTitle = "Parking Slot Detector";
+    static constexpr const char* kWindowTitle = "Smaerpark AI";
 
     Application& application_;
     std::vector<cv::Mat> previews_;

@@ -1,0 +1,30 @@
+# 构建产物（CMake / MSVC 生成，不入库）
+/build/
+/out/
+/.tmp/
+
+# 第三方二进制：官方 OpenCV 包约 700 MB，每台机器本地放置
+/third_party/
+
+# 模型权重（约 12 MB，不入库）
+/models/
+
+# 本地停车场照片
+/Image/
+
+# 运行时缓存
+/cache/
+
+# Visual Studio / VSCode 本地状态
+/.vs/
+/launch.vs.json
+*.user
+
+# 编译中间产物（万一在根目录手动 cl 编译留下的）
+*.obj
+*.pdb
+
+# 自检产物（--selftest 落盘的画面）
+selftest_frame.png
+
+/AISkill
