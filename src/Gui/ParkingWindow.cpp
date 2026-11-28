@@ -333,8 +333,7 @@ void ParkingWindow::showHover(std::optional<std::size_t> index) {
         return;
     }
     const auto& slot = result_.lot.slots[*index];
-    hoverSlot_->setText(QStringLiteral("%1 · %2 · %3").arg(
-        QString::fromStdString(slot.group), slotLabel(slot), slotStateLabel(slot.state)));
+    hoverSlot_->setText(QStringLiteral("%1 · %2").arg(slotLabel(slot), slotStateLabel(slot.state)));
     hoverColor_->setText(carColor(slot));
     showPlate(hoverPlate_, slot);
 }

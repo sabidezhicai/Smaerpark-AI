@@ -9,21 +9,37 @@
 #include <QVariant>
 
 #include <algorithm>
-#include <string>
-#include <unordered_map>
+#include <cctype>
+#include <charconv>
+#include <string_view>
+#include <system_error>
+#include <tuple>
 #include <utility>
 
 namespace psd {
 namespace {
 
-constexpr int kGroupLabelWidth = 104;
 constexpr int kGridMargin = 16;
 constexpr int kTileGap = 12;
+constexpr char kUnnumberedRow = 'Z' + 1;
 
-struct GroupRow {
-    int row;
-    int count = 0;
+struct TilePosition {
+    std::size_t index;
+    char letter = kUnnumberedRow;
+    unsigned number = 0;
 };
+
+TilePosition tilePosition(std::string_view id, std::size_t index) {
+    if (id.size() < 2) return {index};
+    const char letter = static_cast<char>(std::toupper(static_cast<unsigned char>(id.front())));
+    if (letter < 'A' || letter > 'Z') return {index};
+
+    unsigned number = 0;
+    const auto end = id.data() + id.size();
+    const auto parsed = std::from_chars(id.data() + 1, end, number);
+    if (parsed.ec != std::errc{} || parsed.ptr != end) return {index};
+    return {index, letter, number};
+}
 
 }  // namespace
 
@@ -33,7 +49,7 @@ ParkingGrid::ParkingGrid(HoverCallback onHover, SelectCallback onSelect, QWidget
     setFrameShape(QFrame::NoFrame);
     setWidgetResizable(true);
     setMinimumHeight(210);
-    setAccessibleName(QStringLiteral("Parking groups"));
+    setAccessibleName(QStringLiteral("Parking spaces"));
 }
 
 void ParkingGrid::setParkingLot(const ParkingLot& parkingLot) {
@@ -52,37 +68,44 @@ void ParkingGrid::setParkingLot(const ParkingLot& parkingLot) {
         layout->addWidget(empty, 0, 0);
     }
 
-    std::unordered_map<std::string, GroupRow> groups;
+    std::vector<TilePosition> positions;
+    positions.reserve(parkingLot.slots.size());
     for (std::size_t index = 0; index < parkingLot.slots.size(); ++index) {
-        const auto& slot = parkingLot.slots[index];
-        auto [entry, inserted] =
-            groups.try_emplace(slot.group, GroupRow{static_cast<int>(groups.size())});
-        auto& group = entry->second;
-        if (inserted) {
-            auto* label = new QLabel(QString::fromStdString(slot.group));
-            label->setObjectName(QStringLiteral("groupLabel"));
-            label->setFixedWidth(kGroupLabelWidth);
-            layout->addWidget(label, group.row, 0, Qt::AlignVCenter);
+        positions.push_back(tilePosition(parkingLot.slots[index].id, index));
+    }
+    std::stable_sort(positions.begin(), positions.end(), [](const auto& left, const auto& right) {
+        return std::tie(left.letter, left.number) < std::tie(right.letter, right.number);
+    });
+
+    char currentLetter = '\0';
+    int row = -1;
+    int column = 0;
+    for (const auto& position : positions) {
+        if (position.letter != currentLetter) {
+            currentLetter = position.letter;
+            ++row;
+            column = 0;
         }
 
+        const auto index = position.index;
+        const auto& slot = parkingLot.slots[index];
         const auto number = slotLabel(slot);
         const auto state = slotStateLabel(slot.state);
         auto* tile = new QPushButton(number + QStringLiteral("\n") + state);
         tile->setObjectName(QStringLiteral("parkingTile"));
         tile->setProperty("slotIndex", QVariant::fromValue(static_cast<qulonglong>(index)));
         tile->setProperty("state", static_cast<int>(slot.state));
-        tile->setAccessibleName(QStringLiteral("%1 %2 %3").arg(
-            QString::fromStdString(slot.group), number, state));
+        tile->setAccessibleName(QStringLiteral("%1 %2").arg(number, state));
         tile->setCursor(Qt::PointingHandCursor);
         tile->setFocusPolicy(Qt::StrongFocus);
         tile->installEventFilter(this);
         connect(tile, &QPushButton::clicked, this, [this, index] { onSelect_(index); });
-        layout->addWidget(tile, group.row, ++group.count);
+        layout->addWidget(tile, row, column++);
         tiles_.push_back(tile);
-        columnCount_ = std::max(columnCount_, group.count);
+        columnCount_ = std::max(columnCount_, column);
     }
 
-    rowCount_ = static_cast<int>(groups.size());
+    rowCount_ = row + 1;
     setWidget(content);
     resizeTiles();
 }
@@ -115,10 +138,8 @@ void ParkingGrid::resizeEvent(QResizeEvent* event) {
 void ParkingGrid::resizeTiles() {
     int height = minimumHeight();
     if (columnCount_ > 0) {
-        const int visibleColumns = std::min(5, columnCount_);
-        const int width = viewport()->width() - kGroupLabelWidth - 2 * kGridMargin -
-                          kTileGap * visibleColumns;
-        const int side = std::clamp(width / visibleColumns, 65, 106);
+        const int width = viewport()->width() - 2 * kGridMargin - kTileGap * (columnCount_ - 1);
+        const int side = std::clamp(width / columnCount_, 96, 106);
         for (auto* tile : tiles_) tile->setFixedSize(side, side);
         height = std::max(height, 2 * (kGridMargin + std::max(frameWidth(), 1)) +
                                       rowCount_ * side + (rowCount_ - 1) * kTileGap);

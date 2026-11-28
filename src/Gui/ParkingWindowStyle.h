@@ -9,7 +9,6 @@ inline constexpr char kParkingWindowStyle[] = R"(
     QLabel#heading { font-size: 21px; font-weight: 700; }
     QLabel#section { font-size: 16px; font-weight: 700; }
     QLabel#muted, QLabel[muted="true"] { color: #54647a; }
-    QLabel#groupLabel { color: #4c5d74; font-size: 14px; font-weight: 700; }
 
     QFrame#card, QScrollArea#parkingGrid {
         background: white;
