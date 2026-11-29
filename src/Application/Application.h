@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <string>
 
 namespace psd {
 
@@ -23,8 +24,8 @@ public:
         ImportError error = ImportError::None;
     };
 
-    // 每条车位记录对应一张已解码照片，回调顺序与 lot().slots 一致。
-    using PhotoCallback = std::function<void(const cv::Mat&)>;
+    // 使用与 Slot::sourceFile 相同的路径标识已解码照片。
+    using PhotoCallback = std::function<void(const std::string& sourceFile, const cv::Mat& image)>;
     void refreshAnalysis(bool force, const PhotoCallback& onPhoto = {});
     ImportResult importImage(const std::filesystem::path& source) const;
 

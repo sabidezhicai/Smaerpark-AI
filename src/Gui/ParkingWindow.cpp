@@ -265,8 +265,8 @@ ParkingWindow::AnalysisResult ParkingWindow::runAnalysis(bool force, const std::
                 return result;
         }
     }
-    application.refreshAnalysis(force, [&](const cv::Mat& image) {
-        result.photos.push_back(makePreview(image));
+    application.refreshAnalysis(force, [&](const std::string& sourceFile, const cv::Mat& image) {
+        result.previewsBySource.emplace(sourceFile, makePreview(image));
     });
     result.lot = application.lot();
     result.detectorReady = application.detectorReady();
@@ -363,7 +363,7 @@ void ParkingWindow::showDetail(std::size_t index) {
     showPlate(detailPlate_, slot);
     confidence_->setText(slot.car ? QString::number(slot.car->score * 100, 'f', 1) + '%'
                                  : QStringLiteral("—"));
-    photo_->setPhoto(result_.photos[index], slot);
+    photo_->setPhoto(result_.previewsBySource.at(slot.sourceFile), slot);
     pages_->setCurrentWidget(detail_);
 }
 

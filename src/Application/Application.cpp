@@ -246,7 +246,7 @@ void Application::loadGroup(const fs::path& dir, const GroupCache& cache, bool f
             slot.car->plateMissing = !plate.has_value();
         }
 
-        if (onPhoto) onPhoto(image);
+        if (onPhoto) onPhoto(slot.sourceFile, image);
         results.push_back(std::move(slot));
     }
     if (cacheable && !cache.save(group, *stamps, results)) {

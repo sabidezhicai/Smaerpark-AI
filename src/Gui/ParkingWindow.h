@@ -10,7 +10,8 @@
 #include <cstddef>
 #include <filesystem>
 #include <optional>
-#include <vector>
+#include <string>
+#include <unordered_map>
 
 class QLabel;
 class QPushButton;
@@ -28,7 +29,7 @@ public:
 private:
     struct AnalysisResult {
         ParkingLot lot;
-        std::vector<PhotoPreview> photos;
+        std::unordered_map<std::string, PhotoPreview> previewsBySource;
         std::filesystem::path importedFile;
         QString error;
         bool detectorReady = false;
