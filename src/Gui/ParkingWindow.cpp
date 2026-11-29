@@ -16,6 +16,7 @@
 #include <QPushButton>
 #include <QShortcut>
 #include <QStackedWidget>
+#include <QStringList>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -269,6 +270,7 @@ ParkingWindow::AnalysisResult ParkingWindow::runAnalysis(bool force, const std::
     });
     result.lot = application.lot();
     result.detectorReady = application.detectorReady();
+    result.skippedPhotoCount = application.skippedPhotoCount();
     return result;
 }
 
@@ -292,7 +294,13 @@ void ParkingWindow::analysisFinished() {
     empty_->setText(QString::number(stats.empty));
     unknown_->setText(QStringLiteral("Unassessed spaces (%1)").arg(stats.unknown));
     unknown_->setVisible(stats.unknown > 0);
-    status_->setText(result_.detectorReady ? QString() : QStringLiteral("Vehicle detection model unavailable"));
+    QStringList warnings;
+    if (!result_.detectorReady) warnings << QStringLiteral("Vehicle detection model unavailable");
+    if (result_.skippedPhotoCount > 0) {
+        warnings << QStringLiteral("Unreadable photos skipped (%1)")
+                        .arg(static_cast<qulonglong>(result_.skippedPhotoCount));
+    }
+    status_->setText(warnings.join(QStringLiteral(" · ")));
 
     if (!result_.importedFile.empty()) {
         const auto source = result_.importedFile.generic_u8string();

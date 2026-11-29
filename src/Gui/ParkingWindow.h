@@ -32,6 +32,7 @@ private:
         std::filesystem::path importedFile;
         QString error;
         bool detectorReady = false;
+        std::size_t skippedPhotoCount = 0;
     };
 
     QWidget* createOverview();

@@ -147,6 +147,7 @@ fs::path Application::loadModel() {
 void Application::refreshAnalysis(bool force, const PhotoCallback& onPhoto) {
     const auto modelPath = loadModel();
     lot_.slots.clear();
+    skippedPhotoCount_ = 0;
 
     std::error_code ec;
     const fs::path imageRoot = findAsset("Image");
@@ -199,6 +200,7 @@ void Application::loadGroup(const fs::path& dir, const GroupCache& cache, bool f
 
         const cv::Mat image = readParkingImage(file);
         if (image.empty()) {
+            ++skippedPhotoCount_;
             cacheable = false;
             std::printf("读图失败: %s\n", slot.sourceFile.c_str());
             continue;
@@ -275,9 +277,6 @@ Application::ImportResult Application::importImage(const fs::path& source) const
         const auto match = findMatchingPhoto(imageRoot, *id, cache);
         if (match.error != ImportError::None) return match;
         previous = match.file;
-        if (!previous.empty() && !cache.invalidate(previous.parent_path())) {
-            return {{}, ImportError::SaveFailed};
-        }
     }
 
     const auto imported = previous.empty() ? appendParkingImage(source, imageRoot)

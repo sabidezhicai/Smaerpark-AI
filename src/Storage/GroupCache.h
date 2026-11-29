@@ -17,6 +17,7 @@ public:
         std::string relativePath;
         std::int64_t modified;
         std::uintmax_t size;
+        std::uint64_t contentHash = 0;
     };
 
     GroupCache(std::filesystem::path projectRoot, const std::filesystem::path& modelPath);
@@ -28,7 +29,6 @@ public:
                                           const std::vector<FileStamp>& files) const;
     bool save(const std::filesystem::path& group, const std::vector<FileStamp>& files,
               const std::vector<Slot>& slots) const;
-    bool invalidate(const std::filesystem::path& group) const;
     void removeDeletedGroups(const std::vector<std::filesystem::path>& groups) const;
 
 private:

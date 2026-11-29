@@ -6,6 +6,7 @@
 
 #include <opencv2/core.hpp>
 
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 
@@ -29,6 +30,7 @@ public:
 
     const ParkingLot& lot() const { return lot_; }
     bool detectorReady() const { return detector_.ready(); }
+    std::size_t skippedPhotoCount() const { return skippedPhotoCount_; }
 
 private:
     std::filesystem::path loadModel();
@@ -42,6 +44,7 @@ private:
 
     ParkingLot lot_;
     Detector detector_;
+    std::size_t skippedPhotoCount_ = 0;
 };
 
 }  // namespace psd

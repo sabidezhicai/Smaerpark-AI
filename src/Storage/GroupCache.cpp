@@ -1,6 +1,7 @@
 #include "Storage/GroupCache.h"
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -14,7 +15,7 @@ namespace psd {
 namespace {
 
 // 分析方式或缓存字段变更时增加版本号。
-constexpr int kVersion = 4;
+constexpr int kVersion = 5;
 
 std::optional<GroupCache::FileStamp> stamp(const fs::path& file, const fs::path& relative) {
     std::error_code ec;
@@ -26,15 +27,34 @@ std::optional<GroupCache::FileStamp> stamp(const fs::path& file, const fs::path&
                                  modified.time_since_epoch().count(), size};
 }
 
+std::optional<std::uint64_t> hashPhoto(const fs::path& file) {
+    std::ifstream input(file, std::ios::binary);
+    if (!input) return std::nullopt;
+
+    // FNV-1a 区分路径、大小和修改时间相同的换照。
+    std::uint64_t hash = 14695981039346656037ULL;
+    std::array<char, 8192> buffer;
+    while (input) {
+        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        for (std::streamsize i = 0, count = input.gcount(); i < count; ++i) {
+            hash ^= static_cast<unsigned char>(buffer[i]);
+            hash *= 1099511628211ULL;
+        }
+    }
+    if (!input.eof() || input.bad()) return std::nullopt;
+    return hash;
+}
+
 bool readStamp(std::istream& input, const GroupCache::FileStamp& expected) {
     GroupCache::FileStamp stored;
-    return (input >> std::quoted(stored.relativePath) >> stored.modified >> stored.size) &&
+    return (input >> std::quoted(stored.relativePath) >> stored.modified >> stored.size >> stored.contentHash) &&
            stored.relativePath == expected.relativePath && stored.modified == expected.modified &&
-           stored.size == expected.size;
+           stored.size == expected.size && stored.contentHash == expected.contentHash;
 }
 
 void writeStamp(std::ostream& output, const GroupCache::FileStamp& value) {
-    output << std::quoted(value.relativePath) << ' ' << value.modified << ' ' << value.size << '\n';
+    output << std::quoted(value.relativePath) << ' ' << value.modified << ' ' << value.size
+           << ' ' << value.contentHash << '\n';
 }
 
 bool readCar(std::istream& input, Car& car) {
@@ -85,6 +105,9 @@ std::optional<std::vector<GroupCache::FileStamp>> GroupCache::fingerprint(
     for (const auto& file : files) {
         auto entry = stamp(file, file.lexically_relative(projectRoot_));
         if (!entry) return std::nullopt;
+        const auto hash = hashPhoto(file);
+        if (!hash) return std::nullopt;
+        entry->contentHash = *hash;
         result.push_back(std::move(*entry));
     }
     return result;
@@ -167,12 +190,6 @@ bool GroupCache::save(const fs::path& group, const std::vector<FileStamp>& files
     }
     fs::remove(temporary, ec);
     return false;
-}
-
-bool GroupCache::invalidate(const fs::path& group) const {
-    std::error_code error;
-    fs::remove(cacheFile(group), error);
-    return !error;
 }
 
 void GroupCache::removeDeletedGroups(const std::vector<fs::path>& groups) const {
