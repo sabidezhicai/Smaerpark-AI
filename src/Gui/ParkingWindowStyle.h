@@ -10,6 +10,9 @@ inline constexpr char kParkingWindowStyle[] = R"(
     QLabel#section { font-size: 16px; font-weight: 700; }
     QLabel#muted, QLabel[muted="true"] { color: #54647a; }
 
+    QMessageBox#deletePhotoConfirmation { background-color: #ffffff; }
+    QMessageBox#deletePhotoConfirmation QLabel { color: #202e43; }
+
     QFrame#card, QScrollArea#parkingGrid {
         background: white;
         border: 1px solid #d6e0eb;

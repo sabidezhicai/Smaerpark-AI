@@ -354,6 +354,7 @@ void ParkingWindow::deletePhoto() {
     QMessageBox confirm(QMessageBox::Question, QStringLiteral("Delete photo"),
                         QStringLiteral("Permanently delete %1 from the photo library?").arg(name),
                         QMessageBox::Yes | QMessageBox::Cancel, this);
+    confirm.setObjectName(QStringLiteral("deletePhotoConfirmation"));
     confirm.setTextFormat(Qt::PlainText);
     confirm.setDefaultButton(QMessageBox::Cancel);
     if (confirm.exec() == QMessageBox::Yes) analyze(AnalysisAction::Delete, file);
