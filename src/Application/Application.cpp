@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -37,29 +38,27 @@ std::optional<std::string> readSlotId(const cv::Mat& image) {
     return quad ? SlotIdReader{}.read(image, *quad) : std::nullopt;
 }
 
-Application::ImportResult findMatchingPhoto(const fs::path& imageRoot, const std::string& id,
-                                            const GroupCache& cache) {
-    using Error = Application::ImportError;
+using PhotoIndex = std::unordered_map<std::string, std::vector<fs::path>>;
+
+std::optional<PhotoIndex> indexPhotos(const fs::path& imageRoot, const GroupCache& cache) {
     std::error_code error;
     const auto groups = listImageGroups(imageRoot, error);
-    if (error) return {{}, Error::SaveFailed};
+    if (error) return std::nullopt;
 
-    fs::path match;
+    PhotoIndex index;
     for (const auto& group : groups) {
         const auto photos = listGroupImages(group, error);
-        if (error) return {{}, Error::SaveFailed};
+        if (error) return std::nullopt;
 
         const auto stamps = cache.available() ? cache.fingerprint(photos) : std::nullopt;
         const auto cached = stamps ? cache.load(group, *stamps) : std::nullopt;
         for (std::size_t i = 0; i < photos.size(); ++i) {
-            const bool matches = cached ? (*cached)[i].id == id
-                                        : readSlotId(readParkingImage(photos[i])) == id;
-            if (!matches) continue;
-            if (!match.empty()) return {{}, Error::AmbiguousSlot};
-            match = photos[i];
+            const auto id = cached ? std::optional<std::string>{(*cached)[i].id}
+                                   : readSlotId(readParkingImage(photos[i]));
+            if (id && !id->empty() && *id != "未知") index[*id].push_back(photos[i]);
         }
     }
-    return {match};
+    return index;
 }
 
 }  // namespace
@@ -257,31 +256,60 @@ void Application::loadGroup(const fs::path& dir, const GroupCache& cache, bool f
 }
 
 Application::ImportResult Application::importImage(const fs::path& source) const {
+    return importImages({source}).front();
+}
+
+std::vector<Application::ImportResult> Application::importImages(const std::vector<fs::path>& sources) const {
+    if (sources.empty()) return {};
+
     auto imageRoot = findAsset("Image");
     const bool libraryExists = !imageRoot.empty();
     if (!libraryExists) {
         const auto projectFile = findAsset("CMakePresets.json");
         if (projectFile.empty()) {
-            return {{}, ImportError::ImageRootMissing};
+            return std::vector<ImportResult>(sources.size(), {{}, ImportError::ImageRootMissing});
         }
         imageRoot = projectFile.parent_path() / "Image";
     }
 
-    const cv::Mat image = readParkingImage(source);
-    if (image.empty()) return {{}, ImportError::InvalidImage};
+    const GroupCache cache(imageRoot.parent_path(), findAsset(kVehicleModel));
+    auto photosById = libraryExists ? indexPhotos(imageRoot, cache) : std::optional<PhotoIndex>{PhotoIndex{}};
+    std::vector<ImportResult> results;
+    results.reserve(sources.size());
+    for (const auto& source : sources) {
+        const cv::Mat image = readParkingImage(source);
+        if (image.empty()) {
+            results.push_back({{}, ImportError::InvalidImage});
+            continue;
+        }
 
-    fs::path previous;
-    const auto id = libraryExists ? readSlotId(image) : std::nullopt;
-    if (id) {
-        const GroupCache cache(imageRoot.parent_path(), findAsset(kVehicleModel));
-        const auto match = findMatchingPhoto(imageRoot, *id, cache);
-        if (match.error != ImportError::None) return match;
-        previous = match.file;
+        const auto id = readSlotId(image);
+        fs::path previous;
+        if (id) {
+            if (!photosById) {
+                results.push_back({{}, ImportError::SaveFailed});
+                continue;
+            }
+            const auto match = photosById->find(*id);
+            if (match != photosById->end()) {
+                if (match->second.size() > 1) {
+                    results.push_back({{}, ImportError::AmbiguousSlot});
+                    continue;
+                }
+                previous = match->second.front();
+            }
+        }
+
+        const auto imported = previous.empty() ? appendParkingImage(source, imageRoot)
+                                               : replaceParkingImage(source, previous);
+        if (imported.empty()) {
+            results.push_back({{}, ImportError::SaveFailed});
+            continue;
+        }
+        if (id) (*photosById)[*id] = {imported};
+        results.push_back({imported, ImportError::None});
     }
-
-    const auto imported = previous.empty() ? appendParkingImage(source, imageRoot)
-                                           : replaceParkingImage(source, previous);
-    return {imported, imported.empty() ? ImportError::SaveFailed : ImportError::None};
+    return results;
 }
 
 bool Application::deleteImage(const fs::path& file) const {

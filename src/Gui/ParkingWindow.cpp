@@ -31,6 +31,22 @@ namespace {
 
 const auto kHoverHint = QStringLiteral("Hover over a space to see vehicle details");
 
+QString importErrorMessage(Application::ImportError error) {
+    switch (error) {
+        case Application::ImportError::ImageRootMissing:
+            return QStringLiteral("The project photo folder could not be found.");
+        case Application::ImportError::InvalidImage:
+            return QStringLiteral("Could not read the photo. Choose a valid JPG or PNG file.");
+        case Application::ImportError::AmbiguousSlot:
+            return QStringLiteral("Multiple photos match this parking space.");
+        case Application::ImportError::SaveFailed:
+            return QStringLiteral("Could not save the photo. Check write access to the project folder.");
+        case Application::ImportError::None:
+            return {};
+    }
+    return {};
+}
+
 QLabel* label(const QString& text, const char* objectName = nullptr) {
     auto* widget = new QLabel(text);
     widget->setTextFormat(Qt::PlainText);
@@ -107,8 +123,9 @@ ParkingWindow::ParkingWindow() {
 
     auto* footer = new QHBoxLayout;
     status_ = label(QString(), "muted");
+    status_->setWordWrap(true);
     footer->addWidget(status_, 1);
-    importButton_ = new QPushButton(QStringLiteral("Import photo"));
+    importButton_ = new QPushButton(QStringLiteral("Import photos"));
     importButton_->setObjectName(QStringLiteral("primary"));
     footer->addWidget(importButton_);
     deleteButton_ = new QPushButton(QStringLiteral("Delete photo"));
@@ -240,7 +257,7 @@ void ParkingWindow::start(bool selfTest) {
     analyze(AnalysisAction::Refresh);
 }
 
-void ParkingWindow::analyze(AnalysisAction action, std::filesystem::path source) {
+void ParkingWindow::analyze(AnalysisAction action, std::vector<std::filesystem::path> sources) {
     if (analyzing_) return;
     analyzing_ = true;
     importButton_->setEnabled(false);
@@ -249,38 +266,40 @@ void ParkingWindow::analyze(AnalysisAction action, std::filesystem::path source)
     grid_->setEnabled(false);
 
     auto message = QStringLiteral("Analyzing parking spaces…");
-    if (action == AnalysisAction::Import) message = QStringLiteral("Importing and analyzing photo…");
+    if (action == AnalysisAction::Import) message = QStringLiteral("Importing photos (%1)…").arg(sources.size());
     if (action == AnalysisAction::Delete) message = QStringLiteral("Deleting photo…");
     status_->setText(message);
-    analysis_.setFuture(QtConcurrent::run(&ParkingWindow::runAnalysis, action, std::move(source)));
+    analysis_.setFuture(QtConcurrent::run(&ParkingWindow::runAnalysis, action, std::move(sources)));
 }
 
-ParkingWindow::AnalysisResult ParkingWindow::runAnalysis(AnalysisAction action, const std::filesystem::path& source) {
+ParkingWindow::AnalysisResult ParkingWindow::runAnalysis(AnalysisAction action,
+                                                        const std::vector<std::filesystem::path>& sources) {
     AnalysisResult result;
     Application application;
-    if (action == AnalysisAction::Delete && !application.deleteImage(source)) {
+    if (action == AnalysisAction::Delete && !application.deleteImage(sources.front())) {
         result.error = QStringLiteral("Could not delete the photo. Check if it is in use or read-only.");
         return result;
     }
     if (action == AnalysisAction::Import) {
-        const auto imported = application.importImage(source);
-        switch (imported.error) {
-            case Application::ImportError::None:
-                result.importedFile = imported.file;
-                break;
-            case Application::ImportError::ImageRootMissing:
-                result.error = QStringLiteral("The project photo folder could not be found.");
-                return result;
-            case Application::ImportError::InvalidImage:
-                result.error = QStringLiteral("Could not read the photo. Choose a valid JPG or PNG file.");
-                return result;
-            case Application::ImportError::AmbiguousSlot:
-                result.error = QStringLiteral("Multiple photos match this parking space.");
-                return result;
-            case Application::ImportError::SaveFailed:
-                result.error = QStringLiteral("Could not save the photo. Check write access to the project folder.");
-                return result;
+        const auto imports = application.importImages(sources);
+        if (imports.size() == 1) {
+            result.importedFile = imports.front().file;
+            result.error = importErrorMessage(imports.front().error);
+        } else {
+            const auto failed = [](const auto& entry) { return entry.error != Application::ImportError::None; };
+            const auto count = std::count_if(imports.begin(), imports.end(), failed);
+            result.importSummary = QStringLiteral("Imported %1 of %2 photos.")
+                                       .arg(imports.size() - count).arg(imports.size());
+            if (count > 0) {
+                const auto first = std::find_if(imports.begin(), imports.end(), failed);
+                const auto& file = sources[static_cast<std::size_t>(first - imports.begin())];
+                result.importSummary += QStringLiteral(" First failure (%1). %2")
+                                            .arg(QString::fromStdString(file.filename().u8string()),
+                                                 importErrorMessage(first->error));
+            }
+            if (static_cast<std::size_t>(count) == imports.size()) result.error = result.importSummary;
         }
+        if (!result.error.isEmpty()) return result;
     }
     application.refreshAnalysis(action == AnalysisAction::Reanalyze, [&](const std::string& sourceFile, const cv::Mat& image) {
         result.previewsBySource.emplace(sourceFile, makePreview(image));
@@ -313,6 +332,7 @@ void ParkingWindow::analysisFinished() {
     unknown_->setText(QStringLiteral("Unassessed spaces (%1)").arg(stats.unknown));
     unknown_->setVisible(stats.unknown > 0);
     QStringList warnings;
+    if (!result_.importSummary.isEmpty()) warnings << result_.importSummary;
     if (!result_.detectorReady) warnings << QStringLiteral("Vehicle detection model unavailable");
     if (result_.skippedPhotoCount > 0) {
         warnings << QStringLiteral("Unreadable photos skipped (%1)")
@@ -340,9 +360,14 @@ void ParkingWindow::analysisFinished() {
 
 void ParkingWindow::importPhoto() {
     if (analyzing_) return;
-    const auto file = QFileDialog::getOpenFileName(this, QStringLiteral("Select a parking photo"), QString(),
-                                                  QStringLiteral("Images (*.jpg *.jpeg *.png)"));
-    if (!file.isEmpty()) analyze(AnalysisAction::Import, std::filesystem::path(file.toStdWString()));
+    const auto files = QFileDialog::getOpenFileNames(this, QStringLiteral("Select parking photos"), QString(),
+                                                    QStringLiteral("Images (*.jpg *.jpeg *.png)"));
+    if (files.isEmpty()) return;
+
+    std::vector<std::filesystem::path> sources;
+    sources.reserve(static_cast<std::size_t>(files.size()));
+    for (const auto& file : files) sources.emplace_back(file.toStdWString());
+    analyze(AnalysisAction::Import, std::move(sources));
 }
 
 void ParkingWindow::deletePhoto() {
@@ -357,7 +382,7 @@ void ParkingWindow::deletePhoto() {
     confirm.setObjectName(QStringLiteral("deletePhotoConfirmation"));
     confirm.setTextFormat(Qt::PlainText);
     confirm.setDefaultButton(QMessageBox::Cancel);
-    if (confirm.exec() == QMessageBox::Yes) analyze(AnalysisAction::Delete, file);
+    if (confirm.exec() == QMessageBox::Yes) analyze(AnalysisAction::Delete, {file});
 }
 
 void ParkingWindow::showOverview() {

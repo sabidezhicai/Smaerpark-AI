@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 class QLabel;
 class QPushButton;
@@ -33,6 +34,7 @@ private:
         ParkingLot lot;
         std::unordered_map<std::string, PhotoPreview> previewsBySource;
         std::filesystem::path importedFile;
+        QString importSummary;
         QString error;
         bool detectorReady = false;
         std::size_t skippedPhotoCount = 0;
@@ -40,8 +42,8 @@ private:
 
     QWidget* createOverview();
     QWidget* createDetail();
-    void analyze(AnalysisAction action, std::filesystem::path source = {});
-    static AnalysisResult runAnalysis(AnalysisAction action, const std::filesystem::path& source);
+    void analyze(AnalysisAction action, std::vector<std::filesystem::path> sources = {});
+    static AnalysisResult runAnalysis(AnalysisAction action, const std::vector<std::filesystem::path>& sources);
     void analysisFinished();
     void importPhoto();
     void deletePhoto();
