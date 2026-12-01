@@ -14,6 +14,8 @@ namespace {
 constexpr int kSearchWidth = 400;
 constexpr int kLetterCount = 3;
 constexpr int kCharacterCount = 7;
+constexpr double kMaxCharacterAspect = 0.92;
+constexpr double kMaxWideLetterAspect = 1.10;
 
 struct Character {
     cv::Rect box;
@@ -51,15 +53,18 @@ std::vector<Character> findCharacters(const cv::Mat& gray) {
         const int* data = stats.ptr<int>(i);
         const cv::Rect box(data[cv::CC_STAT_LEFT], data[cv::CC_STAT_TOP],
                            data[cv::CC_STAT_WIDTH], data[cv::CC_STAT_HEIGHT]);
-        if (box.height < 17 || box.height > 52 || box.width < 3 || box.width > 0.92 * box.height ||
+        if (box.height < 17 || box.height > 52 || box.width < 3 || box.width > kMaxWideLetterAspect * box.height ||
             data[cv::CC_STAT_AREA] < 0.22 * box.area()) {
             continue;
         }
         cv::Mat glyph;
         cv::compare(labels(box), i, glyph, cv::CMP_EQ);
-        result.push_back({box, ocr::matchGlyph(glyph, ocr::GlyphKind::Letter),
-                          ocr::matchGlyph(glyph, ocr::GlyphKind::Digit),
-                          cv::mean(gray(box), glyph)[0]});
+        const auto letter = ocr::matchGlyph(glyph, ocr::GlyphKind::Letter);
+        const bool wide = box.width > kMaxCharacterAspect * box.height;
+        if (wide && letter.value != 'M' && letter.value != 'W') continue;
+
+        const auto digit = wide ? ocr::GlyphMatch{} : ocr::matchGlyph(glyph, ocr::GlyphKind::Digit);
+        result.push_back({box, letter, digit, cv::mean(gray(box), glyph)[0]});
     }
     std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
         return a.box.x < b.box.x;

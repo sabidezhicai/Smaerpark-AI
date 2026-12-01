@@ -58,6 +58,33 @@ GlyphTemplate makeTemplate(const cv::Mat& canvas) {
     return {std::move(mask), ink, holes};
 }
 
+cv::Mat roundedLoop(bool withTail) {
+    cv::Mat canvas = cv::Mat::zeros(128, 84, CV_8UC1);
+    const auto capsule = [&](int x, int top, int bottom, cv::Size radius, cv::Scalar color) {
+        cv::rectangle(canvas, {x - radius.width, top}, {x + radius.width, bottom}, color, cv::FILLED);
+        cv::ellipse(canvas, {x, top}, radius, 0, 0, 360, color, cv::FILLED);
+        cv::ellipse(canvas, {x, bottom}, radius, 0, 0, 360, color, cv::FILLED);
+    };
+    capsule(38, 30, 84, {34, 28}, cv::Scalar(255));
+    capsule(38, 33, 80, {17, 13}, cv::Scalar(0));
+    if (withTail) cv::line(canvas, {47, 80}, {68, 111}, cv::Scalar(255), 14);
+    return canvas;
+}
+
+cv::Mat roundedThree() {
+    cv::Mat canvas = cv::Mat::zeros(112, 84, CV_8UC1);
+    const std::vector<cv::Point> outline{
+        {8, 34}, {8, 20}, {16, 10}, {29, 4}, {45, 2}, {61, 5}, {72, 13}, {78, 24},
+        {77, 33}, {71, 43}, {61, 50}, {71, 56}, {78, 66}, {81, 80}, {78, 91},
+        {68, 101}, {55, 107}, {37, 109}, {20, 105}, {9, 97}, {3, 86}, {3, 76},
+        {20, 76}, {22, 86}, {32, 92}, {46, 95}, {57, 91}, {63, 85}, {63, 75},
+        {58, 66}, {48, 62}, {31, 61}, {31, 47}, {45, 46}, {56, 42}, {61, 35},
+        {61, 26}, {56, 20}, {45, 16}, {34, 17}, {25, 21}, {23, 29}, {23, 34}
+    };
+    cv::fillPoly(canvas, std::vector<std::vector<cv::Point>>{outline}, cv::Scalar(255));
+    return canvas;
+}
+
 cv::Mat roundedSix() {
     // A rounded sans-serif digit complements the more angular Hershey variants.
     cv::Mat canvas = cv::Mat::zeros(108, 66, CV_8UC1);
@@ -102,6 +129,12 @@ const auto& templates() {
                 auto canvas = roundedSix();
                 if (kAlphabet[i] == '9') cv::flip(canvas, canvas, -1);
                 glyphs[i].push_back(makeTemplate(canvas));
+            }
+            if (kAlphabet[i] == '0' || kAlphabet[i] == 'Q') {
+                glyphs[i].push_back(makeTemplate(roundedLoop(kAlphabet[i] == 'Q')));
+            }
+            if (kAlphabet[i] == '3') {
+                glyphs[i].push_back(makeTemplate(roundedThree()));
             }
         }
         return glyphs;

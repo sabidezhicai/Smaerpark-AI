@@ -15,7 +15,7 @@ namespace psd {
 namespace {
 
 // 分析方式或缓存字段变更时增加版本号。
-constexpr int kVersion = 5;
+constexpr int kVersion = 6;
 
 std::optional<GroupCache::FileStamp> stamp(const fs::path& file, const fs::path& relative) {
     std::error_code ec;
