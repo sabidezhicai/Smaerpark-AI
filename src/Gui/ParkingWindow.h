@@ -27,6 +27,8 @@ public:
     void start(bool selfTest);
 
 private:
+    enum class AnalysisAction { Refresh, Reanalyze, Import, Delete };
+
     struct AnalysisResult {
         ParkingLot lot;
         std::unordered_map<std::string, PhotoPreview> previewsBySource;
@@ -38,10 +40,11 @@ private:
 
     QWidget* createOverview();
     QWidget* createDetail();
-    void analyze(bool force, std::filesystem::path source = {});
-    static AnalysisResult runAnalysis(bool force, const std::filesystem::path& source);
+    void analyze(AnalysisAction action, std::filesystem::path source = {});
+    static AnalysisResult runAnalysis(AnalysisAction action, const std::filesystem::path& source);
     void analysisFinished();
     void importPhoto();
+    void deletePhoto();
     void showOverview();
     void showHover(std::optional<std::size_t> index);
     void showDetail(std::size_t index);
@@ -57,6 +60,7 @@ private:
     QWidget* overview_ = nullptr;
     QWidget* detail_ = nullptr;
     QPushButton* importButton_ = nullptr;
+    QPushButton* deleteButton_ = nullptr;
     QPushButton* rerunButton_ = nullptr;
     QLabel* status_ = nullptr;
     ParkingGrid* grid_ = nullptr;

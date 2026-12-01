@@ -39,6 +39,8 @@ inline constexpr char kParkingWindowStyle[] = R"(
     QPushButton#primary:hover { background: #1d487f; }
     QPushButton#primary:focus { border: 2px solid #85b4ee; }
     QPushButton#primary:disabled { background: #798fa9; border-color: #798fa9; }
+    QPushButton#deletePhoto:enabled { color: #b42536; border-color: #e0a6ae; }
+    QPushButton#deletePhoto:enabled:hover { background: #fae9eb; }
 
     QPushButton#parkingTile {
         padding: 2px;

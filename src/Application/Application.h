@@ -28,6 +28,7 @@ public:
     using PhotoCallback = std::function<void(const std::string& sourceFile, const cv::Mat& image)>;
     void refreshAnalysis(bool force, const PhotoCallback& onPhoto = {});
     ImportResult importImage(const std::filesystem::path& source) const;
+    bool deleteImage(const std::filesystem::path& file) const;
 
     const ParkingLot& lot() const { return lot_; }
     bool detectorReady() const { return detector_.ready(); }

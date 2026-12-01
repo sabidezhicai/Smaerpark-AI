@@ -171,4 +171,20 @@ fs::path replaceParkingImage(const fs::path& source, const fs::path& previous) {
     return target;
 }
 
+bool removeParkingImage(const fs::path& file, const fs::path& imageRoot) {
+    if (imageExtension(file).empty()) return false;
+
+    std::error_code error;
+    const auto group = fs::weakly_canonical(file.parent_path(), error);
+    if (error || !fs::equivalent(group.parent_path(), imageRoot, error)) return false;
+
+    const auto target = group / file.filename();
+    const auto entry = fs::symlink_status(target, error);
+    if (entry.type() == fs::file_type::not_found) return true;
+    if (error || (!fs::is_regular_file(entry) && !fs::is_symlink(entry))) return false;
+
+    fs::remove(target, error);
+    return !error;
+}
+
 }  // namespace psd

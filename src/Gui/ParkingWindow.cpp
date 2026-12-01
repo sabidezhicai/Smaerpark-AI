@@ -13,6 +13,7 @@
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QShortcut>
 #include <QStackedWidget>
@@ -110,15 +111,23 @@ ParkingWindow::ParkingWindow() {
     importButton_ = new QPushButton(QStringLiteral("Import photo"));
     importButton_->setObjectName(QStringLiteral("primary"));
     footer->addWidget(importButton_);
+    deleteButton_ = new QPushButton(QStringLiteral("Delete photo"));
+    deleteButton_->setObjectName(QStringLiteral("deletePhoto"));
+    deleteButton_->hide();
+    footer->addWidget(deleteButton_);
     layout->addLayout(footer);
 
     connect(importButton_, &QPushButton::clicked, this, &ParkingWindow::importPhoto);
-    connect(rerunButton_, &QPushButton::clicked, this, [this] { analyze(true); });
+    connect(deleteButton_, &QPushButton::clicked, this, &ParkingWindow::deletePhoto);
+    connect(pages_, &QStackedWidget::currentChanged, this, [this] {
+        deleteButton_->setVisible(pages_->currentWidget() == detail_);
+    });
+    connect(rerunButton_, &QPushButton::clicked, this, [this] { analyze(AnalysisAction::Reanalyze); });
     connect(&analysis_, &QFutureWatcher<AnalysisResult>::finished, this, &ParkingWindow::analysisFinished);
     connect(new QShortcut(QKeySequence(Qt::Key_I), this), &QShortcut::activated,
             this, &ParkingWindow::importPhoto);
     connect(new QShortcut(QKeySequence(Qt::Key_R), this), &QShortcut::activated,
-            this, [this] { analyze(true); });
+            this, [this] { analyze(AnalysisAction::Reanalyze); });
     connect(new QShortcut(QKeySequence(Qt::Key_Escape), this), &QShortcut::activated, this, [this] {
         if (pages_->currentWidget() == detail_) showOverview();
         else close();
@@ -228,24 +237,32 @@ QWidget* ParkingWindow::createDetail() {
 
 void ParkingWindow::start(bool selfTest) {
     selfTest_ = selfTest;
-    analyze(false);
+    analyze(AnalysisAction::Refresh);
 }
 
-void ParkingWindow::analyze(bool force, std::filesystem::path source) {
+void ParkingWindow::analyze(AnalysisAction action, std::filesystem::path source) {
     if (analyzing_) return;
     analyzing_ = true;
     importButton_->setEnabled(false);
+    deleteButton_->setEnabled(false);
     rerunButton_->setEnabled(false);
     grid_->setEnabled(false);
-    status_->setText(source.empty() ? QStringLiteral("Analyzing parking spaces…")
-                                    : QStringLiteral("Importing and analyzing photo…"));
-    analysis_.setFuture(QtConcurrent::run(&ParkingWindow::runAnalysis, force, std::move(source)));
+
+    auto message = QStringLiteral("Analyzing parking spaces…");
+    if (action == AnalysisAction::Import) message = QStringLiteral("Importing and analyzing photo…");
+    if (action == AnalysisAction::Delete) message = QStringLiteral("Deleting photo…");
+    status_->setText(message);
+    analysis_.setFuture(QtConcurrent::run(&ParkingWindow::runAnalysis, action, std::move(source)));
 }
 
-ParkingWindow::AnalysisResult ParkingWindow::runAnalysis(bool force, const std::filesystem::path& source) {
+ParkingWindow::AnalysisResult ParkingWindow::runAnalysis(AnalysisAction action, const std::filesystem::path& source) {
     AnalysisResult result;
     Application application;
-    if (!source.empty()) {
+    if (action == AnalysisAction::Delete && !application.deleteImage(source)) {
+        result.error = QStringLiteral("Could not delete the photo. Check if it is in use or read-only.");
+        return result;
+    }
+    if (action == AnalysisAction::Import) {
         const auto imported = application.importImage(source);
         switch (imported.error) {
             case Application::ImportError::None:
@@ -265,7 +282,7 @@ ParkingWindow::AnalysisResult ParkingWindow::runAnalysis(bool force, const std::
                 return result;
         }
     }
-    application.refreshAnalysis(force, [&](const std::string& sourceFile, const cv::Mat& image) {
+    application.refreshAnalysis(action == AnalysisAction::Reanalyze, [&](const std::string& sourceFile, const cv::Mat& image) {
         result.previewsBySource.emplace(sourceFile, makePreview(image));
     });
     result.lot = application.lot();
@@ -277,6 +294,7 @@ ParkingWindow::AnalysisResult ParkingWindow::runAnalysis(bool force, const std::
 void ParkingWindow::analysisFinished() {
     analyzing_ = false;
     importButton_->setEnabled(true);
+    deleteButton_->setEnabled(true);
     rerunButton_->setEnabled(true);
     grid_->setEnabled(true);
     auto updated = analysis_.result();
@@ -324,7 +342,21 @@ void ParkingWindow::importPhoto() {
     if (analyzing_) return;
     const auto file = QFileDialog::getOpenFileName(this, QStringLiteral("Select a parking photo"), QString(),
                                                   QStringLiteral("Images (*.jpg *.jpeg *.png)"));
-    if (!file.isEmpty()) analyze(false, std::filesystem::path(file.toStdWString()));
+    if (!file.isEmpty()) analyze(AnalysisAction::Import, std::filesystem::path(file.toStdWString()));
+}
+
+void ParkingWindow::deletePhoto() {
+    if (analyzing_ || pages_->currentWidget() != detail_) return;
+    const auto& slot = result_.lot.slots[detailIndex_];
+    const auto file = std::filesystem::u8path(slot.sourceFile);
+    const auto name = QFileInfo(QString::fromStdString(slot.sourceFile)).fileName();
+
+    QMessageBox confirm(QMessageBox::Question, QStringLiteral("Delete photo"),
+                        QStringLiteral("Permanently delete %1 from the photo library?").arg(name),
+                        QMessageBox::Yes | QMessageBox::Cancel, this);
+    confirm.setTextFormat(Qt::PlainText);
+    confirm.setDefaultButton(QMessageBox::Cancel);
+    if (confirm.exec() == QMessageBox::Yes) analyze(AnalysisAction::Delete, file);
 }
 
 void ParkingWindow::showOverview() {

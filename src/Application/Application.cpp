@@ -284,4 +284,9 @@ Application::ImportResult Application::importImage(const fs::path& source) const
     return {imported, imported.empty() ? ImportError::SaveFailed : ImportError::None};
 }
 
+bool Application::deleteImage(const fs::path& file) const {
+    const auto imageRoot = findAsset("Image");
+    return !imageRoot.empty() && removeParkingImage(file, imageRoot);
+}
+
 }  // namespace psd

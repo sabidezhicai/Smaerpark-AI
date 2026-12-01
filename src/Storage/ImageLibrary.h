@@ -19,5 +19,6 @@ std::filesystem::path appendParkingImage(const std::filesystem::path& source,
                                          const std::filesystem::path& imageRoot);
 std::filesystem::path replaceParkingImage(const std::filesystem::path& source,
                                           const std::filesystem::path& previous);
+bool removeParkingImage(const std::filesystem::path& file, const std::filesystem::path& imageRoot);
 
 }  // namespace psd
